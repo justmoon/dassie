@@ -44,16 +44,38 @@ const _: () = assert!(
     "the page follows a grant for longer than it waits for the owner"
 );
 
-/// The page's Content Security Policy: only its own script and style run,
-/// by their hashes (`'sha256-…'` of [`SCRIPT`] and [`STYLE`], checked by a
-/// test); the script may fetch from the page's own name, nothing else
-/// loads, no form is sent and no one frames it. A sandbox that allows
-/// scripts and nothing more gives the page an origin of its own, so it
-/// shares nothing with the name's other answers.
-pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
+/// The page's Content Security Policy, but for the sources it may fetch
+/// from: only its own script and style run, by their hashes (`'sha256-…'`
+/// of [`SCRIPT`] and [`STYLE`], checked by a test); nothing else loads, no
+/// form is sent and no one frames it. A sandbox that allows scripts and
+/// nothing more gives the page an origin of its own, so it shares nothing
+/// with the name's other answers. [`policy`] puts in the one source the
+/// script may fetch from: the page's own name.
+const POLICY_START: &str = "default-src 'none'; \
      script-src 'sha256-GUD9asdxpPZ84E6xpXyu4t/KAzEaGWn7RC8TAqQCTX4='; \
-     style-src 'sha256-6qclauwb099gLpQGpXRSsx2TLrLffT9xgxaqb03t+UY='; connect-src 'self'; \
-     base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts";
+     style-src 'sha256-6qclauwb099gLpQGpXRSsx2TLrLffT9xgxaqb03t+UY='; connect-src 'self'";
+const POLICY_END: &str =
+    "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts";
+
+/// The page's Content Security Policy under `host`, the name the browser
+/// reached it at: the script may fetch from that name and nothing else.
+/// The name is written out beside `'self'`, since the sandbox gives the
+/// page an opaque origin, and a browser that takes `'self'` to be that
+/// origin, as Safari does, would let the script reach nothing; one that
+/// takes it to be the page's URL, as Chrome does, reads both as the same
+/// name. A host that is not a plain name gets `'self'` alone.
+#[must_use]
+pub fn policy(host: &str) -> String {
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-');
+    if plain {
+        format!("{POLICY_START} https://{host}{POLICY_END}")
+    } else {
+        format!("{POLICY_START}{POLICY_END}")
+    }
+}
 
 /// The page's script: it asks for the grant's state every [`POLL_MS`] while
 /// the grant waits, at most [`MAX_POLLS`] times, and once the owner
@@ -139,13 +161,18 @@ pub fn is_interaction(path: &str) -> bool {
 /// each of its characters were escaped, to at most six.
 pub const MAX_PAGE_BYTES: usize = 16 * 1024;
 
+/// The first label of the name `reached`.
+fn label<'a>(reached: &Reached<'a>) -> &'a str {
+    match reached {
+        Reached::Id(id) => id.as_str(),
+        Reached::Name(name) => name.as_str(),
+    }
+}
+
 /// The page for an interaction under the name `reached` under `domain`.
 #[must_use]
 pub fn render(domain: &str, reached: Reached<'_>) -> String {
-    let first = match reached {
-        Reached::Id(id) => id.as_str(),
-        Reached::Name(name) => name.as_str(),
-    };
+    let first = label(&reached);
     let parts = [
         Part::Html(
             "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
@@ -190,14 +217,16 @@ pub fn render(domain: &str, reached: Reached<'_>) -> String {
 /// key from it.
 #[must_use]
 pub fn response(domain: &str, reached: Reached<'_>) -> Response<Body> {
+    let host = format!("{}.{domain}", label(&reached));
     let page = render(domain, reached);
     let mut response = response::with_body(StatusCode::OK, "text/html; charset=utf-8", page);
     let headers = response.headers_mut();
     response::secure(headers, true);
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
+    // The policy is plain text by construction; were it not, nothing would
+    // run rather than everything.
+    let csp = HeaderValue::from_str(&policy(&host))
+        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'; sandbox"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, csp);
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -233,20 +262,36 @@ mod tests {
 
     #[test]
     fn the_policy_pins_the_script_and_the_style_by_their_hashes() {
+        let policy = policy("node.dassiepay.net");
         assert!(
-            CONTENT_SECURITY_POLICY.contains(&format!("script-src {};", hash(SCRIPT))),
+            policy.contains(&format!("script-src {};", hash(SCRIPT))),
             "script-src {}",
             hash(SCRIPT)
         );
-        assert!(CONTENT_SECURITY_POLICY.contains(&format!("style-src {};", hash(STYLE))));
-        assert!(CONTENT_SECURITY_POLICY.starts_with("default-src 'none';"));
-        assert!(CONTENT_SECURITY_POLICY.ends_with("; sandbox allow-scripts"));
+        assert!(policy.contains(&format!("style-src {};", hash(STYLE))));
+        assert!(policy.starts_with("default-src 'none';"));
+        assert!(policy.ends_with("; sandbox allow-scripts"));
         let id = node();
         let page = render("dassiepay.net", Reached::Id(&id));
         assert_eq!(page.matches("<script>").count(), 1);
         assert!(page.contains(&format!("<script>{SCRIPT}</script>")));
         assert_eq!(page.matches("<style>").count(), 1);
         assert!(page.contains(&format!("<style>{STYLE}</style>")));
+    }
+
+    // A sandboxed page's origin is opaque: Safari matches `'self'` against
+    // it, so the page's own name is written out, or its fetch is refused.
+    #[test]
+    fn the_script_may_fetch_from_the_pages_own_name_alone() {
+        let id = node();
+        let host = format!("{}.dassiepay.net", id.as_str());
+        assert!(policy(&host).contains(&format!("; connect-src 'self' https://{host}; ")));
+        assert_eq!(policy(&host).matches("https://").count(), 1);
+        for odd in ["", "a b", "a;b", "a:443", "a/b", "*.example", "a'b"] {
+            let refused = policy(odd);
+            assert!(refused.contains("; connect-src 'self'; "), "{odd:?}");
+            assert!(!refused.contains("https://"), "{odd:?}");
+        }
     }
 
     #[test]
@@ -333,7 +378,7 @@ mod tests {
         );
         assert_eq!(
             headers.get(header::CONTENT_SECURITY_POLICY).unwrap(),
-            CONTENT_SECURITY_POLICY
+            &policy(&format!("{}.dassiepay.net", id.as_str()))
         );
         assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
         assert_eq!(headers.get(header::REFERRER_POLICY).unwrap(), "no-referrer");
