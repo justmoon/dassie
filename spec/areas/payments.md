@@ -146,6 +146,7 @@ The node pays and creates incoming payments on other wallets as an Open Payments
 - **At the default front door, only the node's answers count** ([Signed responses](#signed-responses)), the holder's for a name.
 - **What comes back must belong where it was asked:** a wallet address elsewhere is paid only if it names itself (its `id` at the origin it was read from), and an incoming payment created elsewhere must be at that wallet (its `walletAddress` at the wallet address's origin, its `id` at the resource server's origin).
 - **Every request** goes through the node's guarded HTTPS client ([peer-protocol.md](peer-protocol.md)): public addresses only, no redirects, bounded answers and times.
+- **A refusal says why,** when the other wallet's answer gives a reason in the specs' error form: its code and description go into the error the owner or the client sees, as text from other wallets is shown ([the owner's Send](#the-owners-send)), and bounded (`MAX_REFUSAL_CHARS` in `open_payments/client.rs`). An answer without one says only its status.
 
 ## The owner's side
 
@@ -156,7 +157,7 @@ The owner reaches all of this over RPC ([rpc.md](rpc.md)), without a grant, thro
 - **It pays in an asset,** from the owner's one balance of it, from the ledger the node names for it (`AssetBalance.pays_from`): its hub's where the node is in one, never an owner book, from which no route starts ([one-balance-per-asset](../decisions/one-balance-per-asset.md)).
 - **The recipient** is a payment pointer, a wallet address URL, a **payment request** (an incoming payment's URL, as Receive hands out), here or on another node, or **STREAM credentials** ([below](#paying-stream-credentials)).
 - **A payment request speaks only for its own wallet:** one here for one of this node's wallet addresses, one elsewhere only for a wallet whose resource server is where the request is, never one elsewhere for this node's. Otherwise a request could name anyone, the owner too, and be paid as them.
-- **Text from other wallets** (public names, descriptions) loses control and direction-changing characters, so it cannot read as something else beside the payment pointer.
+- **Text from other wallets** (public names, descriptions, a refusal's reason) loses control and direction-changing characters, so it cannot read as something else beside the payment pointer.
 - **Lookups are bounded,** since each fetches from other wallets as the node.
 - **To a wallet address,** quoting first creates an incoming payment there, which outlasts the quote and the payment's deadline. When the amount to send is fixed, the incoming payment takes any amount. If quoting fails, an incoming payment created here is completed; one created elsewhere lapses with its expiry.
 - **A payment request is paid as it is,** what it still accepts or less; it carries its own description, so the owner's note is refused.
