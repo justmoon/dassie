@@ -19,6 +19,7 @@ mod ledger;
 mod live;
 mod names;
 mod network;
+mod passkeys;
 mod payments;
 mod rates;
 mod send;

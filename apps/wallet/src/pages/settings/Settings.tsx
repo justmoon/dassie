@@ -26,6 +26,7 @@ import {
 import type { ThemeSetting } from "@dassie/ui/theme";
 import { ApiKeys } from "./ApiKeys.tsx";
 import { Devices } from "./Devices.tsx";
+import { Passkeys } from "./Passkeys.tsx";
 import { RateSettings } from "./RateSettings.tsx";
 import { chargeText, parseCharge } from "./rates.ts";
 import { assetLedgers, targetsFrom, targetText } from "./swaps.ts";
@@ -46,6 +47,7 @@ export function Settings(): JSX.Element {
         <div class="stack">
           <Sessions />
           <Devices />
+          <Passkeys />
           <ApiKeys />
         </div>
       </div>

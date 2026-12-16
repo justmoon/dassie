@@ -83,6 +83,9 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 quinn-proto = { version = "0.11.19", default-features = false }
 # The HMAC key quinn's stateless resets take; already in the tree.
 ring = "0.17.14"
+# Decode the bounded WebAuthn attestation and validate the P-256 point.
+minicbor = { version = "2.3.1", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 # ML-KEM-768 for the hybrid key exchange X25519MLKEM768, which rustls has
 # only with aws-lc-rs (spec/decisions/hybrid-key-exchange.md). Pure Rust, so
 # the static builds stay as they are. `hazmat` documents the encapsulation

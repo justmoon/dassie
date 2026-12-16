@@ -504,3 +504,58 @@ message RevokeGrantRequest {
 }
 
 message RevokeGrantResponse {}
+
+// Payment passkeys belong to this node's owner. Only a signed-in browser
+// can enroll one, with a fresh login proof. The phrase stays in the wallet.
+message BeginPaymentPasskeyRequest {
+  bytes login_proof = 1;
+}
+
+// A fresh request replaces the previous challenge. Registration requires
+// ES256, user verification, the payment extension and no attestation.
+message BeginPaymentPasskeyResponse {
+  string rp_id = 1;
+  bytes challenge = 2;
+  bytes user_id = 3;
+  repeated bytes exclude_ids = 4;
+}
+
+// The original WebAuthn bytes. A challenge works once, in the same session
+// and at the same origin. Invalid responses require starting again.
+message FinishPaymentPasskeyRequest {
+  string name = 1;
+  bytes client_data_json = 2;
+  bytes attestation_object = 3;
+  bytes raw_id = 4;
+}
+
+message FinishPaymentPasskeyResponse {}
+
+message PaymentPasskey {
+  // Local handle for management. The credential ID stays out of the list.
+  uint64 id = 1;
+  string name = 2;
+  string rp_id = 3;
+  uint64 created_at_unix_ms = 4;
+}
+
+message ListPaymentPasskeysRequest {}
+
+message ListPaymentPasskeysResponse {
+  repeated PaymentPasskey passkeys = 1;
+  // Empty when the node has no hostname.
+  string rp_id = 2;
+}
+
+message RenamePaymentPasskeyRequest {
+  uint64 id = 1;
+  string name = 2;
+}
+
+message RenamePaymentPasskeyResponse {}
+
+message RevokePaymentPasskeyRequest {
+  uint64 id = 1;
+}
+
+message RevokePaymentPasskeyResponse {}
