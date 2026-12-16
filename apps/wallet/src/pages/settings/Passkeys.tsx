@@ -153,8 +153,9 @@ export function Passkeys(): JSX.Element {
   return (
     <Card title="Payment passkeys" testid="passkeys">
       <p class="muted">
-        You still need your 20 words to sign in or restore this wallet. Payment
-        confirmation is not available yet.
+        Confirm a test USD payment in a shop that supports Secure Payment
+        Confirmation. You still need your 20 words to sign in or restore this
+        wallet.
       </p>
       <ul class="sessions">
         <For each={list()?.passkeys}>
@@ -250,10 +251,9 @@ export function Passkeys(): JSX.Element {
             }
           >
             <p>
-              This passkey belongs to the whole wallet. When payment
-              confirmation is available, shops that know your wallet address may
-              see its passkey IDs before you approve a payment. They could use
-              these IDs to recognize you across shops.
+              This passkey belongs to the whole wallet. Shops that know your
+              wallet address may see its passkey IDs before you approve a
+              payment. They could use these IDs to recognize you across shops.
             </p>
             {labelInput()}
             <PhraseEntry

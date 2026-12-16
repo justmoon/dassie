@@ -18,8 +18,16 @@
  */
 
 import { test } from "node:test";
+import { rejects } from "node:assert/strict";
+import { shop } from "./spc_shop.ts";
 import { assert, assertEquals } from "@std/assert";
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPrivateKey,
+  generateKeyPairSync,
+  type KeyObject,
+  sign,
+} from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +42,7 @@ import {
 } from "@interledger/open-payments";
 import { serve } from "@dassie/dev/serve";
 import { certificate, Scenario } from "@dassie/dev/scenario";
-import { click, signIn, text, until } from "./browser.ts";
+import { click, signIn, text, type, until } from "./browser.ts";
 import { DASSIE, missingTools, PORT_OFFSETS, startBrowser } from "./harness.ts";
 
 /** Ports of their own, beside the other suites'. */
@@ -440,3 +448,156 @@ test("a third-party client pays from one node to another with consent", {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test(
+  "a shop confirms a fixed USD grant and can fall back to the same redirect",
+  {
+    skip: missing !== undefined,
+  },
+  async () => {
+    const scenario = await Scenario.temporary("two-nodes", {
+      dassie: DASSIE,
+      portOffset: PORT_OFFSET,
+    });
+    const [d1, d2] = scenario.nodes;
+    const dir = await mkdtemp(join(tmpdir(), "dassie-spc-"));
+    const browser = await startBrowser(dir);
+    const layout = scenario.options.layout;
+    const tls = await certificate(
+      layout.tls,
+      "shop",
+      ["localhost"],
+      layout.caRoot,
+    );
+    const merchant = await shop({
+      port: 0,
+      ca: await readFile(scenario.caFile, "utf8"),
+      cert: tls.certificatePem,
+      key: tls.keyPem,
+      payer: d1.url,
+      payee: d2.url,
+    });
+    try {
+      await scenario.until("the nodes peer", () => scenario.converged());
+      await rejects(merchant.prepare(["spc"]), /invalid_interaction/);
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        Object.defineProperty(
+          PaymentRequest,
+          "securePaymentConfirmationAvailability",
+          { value: () => Promise.resolve("available") },
+        );
+      });
+      const cdp = await page.createCDPSession();
+      await cdp.send("WebAuthn.enable");
+      const { authenticatorId } = await cdp.send(
+        "WebAuthn.addVirtualAuthenticator",
+        {
+          options: {
+            protocol: "ctap2",
+            transport: "internal",
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserVerified: true,
+            automaticPresenceSimulation: true,
+          },
+        },
+      );
+      await signIn(page, d1);
+      await page.goto(d1.url + "/settings");
+      await text(page, "passkeys-none");
+      await click(page, "add-passkey");
+      await type(page, "passkey-name", "Shop test");
+      await type(page, "passkey-input", d1.identity.phrase);
+      await click(page, "passkey-submit");
+      await text(page, "payment-passkey");
+      // Linux Chromium does not show SPC. Sign the browser payload with the
+      // test authenticator's synthetic credential and exercise the real AS.
+      const { credentials: [credential] } = await cdp.send(
+        "WebAuthn.getCredentials",
+        { authenticatorId },
+      );
+      const key = createPrivateKey({
+        key: Buffer.from(credential.privateKey, "base64"),
+        format: "der",
+        type: "pkcs8",
+      });
+      const id = Buffer.from(credential.credentialId, "base64").toString(
+        "base64url",
+      );
+      const proof = (offer: Record<string, unknown>, count: number) => {
+        const { challenge, credentialIds, ...details } = offer;
+        assertEquals(credentialIds, [id]);
+        assertEquals(details.total, { currency: "USD", value: "1.000000000" });
+        assertEquals(details.payeeOrigin, merchant.origin);
+        assertEquals(details.payeeName, "d2");
+        const client = Buffer.from(
+          JSON.stringify({
+            type: "payment.get",
+            challenge,
+            origin: merchant.origin,
+            payment: { ...details, topOrigin: merchant.origin },
+          }),
+        );
+        const auth = Buffer.concat([
+          createHash("sha256").update(String(details.rpId)).digest(),
+          Buffer.from([5, 0, 0, 0, credential.signCount + count]),
+        ]);
+        const signature = sign(
+          "sha256",
+          Buffer.concat([auth, createHash("sha256").update(client).digest()]),
+          key,
+        );
+        return {
+          id,
+          response: {
+            authenticatorData: auth.toString("base64url"),
+            clientDataJSON: client.toString("base64url"),
+            signature: signature.toString("base64url"),
+          },
+        };
+      };
+      const first = await merchant.prepare(["spc"]);
+      assertEquals(first.interact.redirect, undefined);
+      assert(first.interact.spc);
+      const spc = proof(first.interact.spc, 1);
+      await rejects(
+        first.resume({ interact_ref: "other", spc }),
+        /invalid_request/,
+      );
+      assertEquals(await first.pay({ spc }), "990000000");
+      await rejects(first.resume({ spc }), /invalid_interaction/);
+      const second = await merchant.prepare();
+      assert(second.interact.spc && second.interact.redirect);
+      await rejects(
+        second.resume({ spc: proof(second.interact.spc, 1) }),
+        /invalid_interaction/,
+      );
+      await rejects(
+        second.resume({ spc: proof(second.interact.spc, 2) }),
+        /invalid_interaction/,
+      );
+      await page.goto(second.interact.redirect);
+      await text(page, "consent-client");
+      await click(page, "consent-approve");
+      await text(page, "consent-decided");
+      assertEquals(await second.pay({}), "990000000");
+      const last = await merchant.prepare(["spc"]);
+      assert(last.interact.spc);
+      const revoked = proof(last.interact.spc, 2);
+      const { passkeys: [passkey] } = await d1.rpc.call(
+        "listPaymentPasskeys",
+        {},
+      );
+      await d1.rpc.call("revokePaymentPasskey", { id: passkey.id });
+      await rejects(last.resume({ spc: revoked }), /invalid_interaction/);
+      await rejects(last.resume({}), /request_denied/);
+      assertEquals((await merchant.prepare()).interact.spc, undefined);
+    } finally {
+      await browser.close();
+      await merchant.close();
+      await scenario.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

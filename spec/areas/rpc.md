@@ -42,7 +42,7 @@ An owner app is paired with the node through a device key, an Ed25519 key it mak
 
 Only a signed-in browser with a fresh login proof starts enrollment. The node keeps one challenge in memory. A new start replaces it, a restart forgets it, and the first finish by the same session consumes it even on failure. The wallet origin must match the configured HTTPS origin at both ends of registration, including the port. The relying party is the hostname alone ([payment-passkeys](../decisions/payment-passkeys.md)).
 
-The owner may list, rename or revoke credentials through any owner transport. The list identifies each by a local handle that is never reused. Only enrollment needs the existing credential IDs, restricted to the same relying party, so the browser can avoid duplicates.
+The owner may list, rename or revoke credentials through any owner transport. The list identifies each by a local handle that is never reused. Among owner RPCs only enrollment needs the existing credential IDs, restricted to the same relying party, so the browser can avoid duplicates.
 
 ## A session's end closes its sockets
 
