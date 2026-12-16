@@ -649,8 +649,10 @@ async fn issue(
             .finish_spc(grant.id, &offer.challenge, offer.redirect, now, checked)?
         {
             changed(node).await;
+            tracing::info!(target: target::PAYMENT, grant = %grant.id, "a payment passkey could not approve a grant");
             return Err(spc::invalid());
         }
+        tracing::info!(target: target::PAYMENT, grant = %grant.id, "the owner approved a grant with a payment passkey");
     } else if !node.store().update_interaction(
         &grant,
         &interaction.json()?,

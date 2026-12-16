@@ -582,6 +582,11 @@ test(
       await click(page, "consent-approve");
       await text(page, "consent-decided");
       assertEquals(await second.pay({}), "990000000");
+      // A client of the Open Payments draft names no origin.
+      const draft = await merchant.prepare(["spc", "redirect"], false);
+      assert(draft.interact.redirect);
+      assertEquals(draft.interact.spc, undefined);
+      await rejects(merchant.prepare(["spc"], false), /invalid_interaction/);
       const last = await merchant.prepare(["spc"]);
       assert(last.interact.spc);
       const revoked = proof(last.interact.spc, 2);

@@ -190,7 +190,8 @@
   "spc": { "origin": "https://shop.example" }
 }</code></pre>
       <p>
-        Use the top page's HTTPS origin. Add <code>frameOrigin</code> inside
+        Use the top page's HTTPS origin. Without it the node offers only the
+        redirect. Add <code>frameOrigin</code> inside
         <code>spc</code> if a frame on another origin runs checkout. Pass the
         returned <code>interact.spc</code> to the browser as described in the
         <a href="https://github.com/interledger/open-payments-specifications/pull/54">Open Payments draft</a>.

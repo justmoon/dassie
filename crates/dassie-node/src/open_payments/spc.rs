@@ -66,7 +66,8 @@ fn eligible<'a>(urls: &Urls, access: &'a [Access]) -> Option<(&'a str, String)> 
     Some((limits.receiver.as_deref()?, value))
 }
 
-fn digest(instrument: &Value) -> String {
+fn digest(name: &str, icon: &str) -> String {
+    let instrument = json!({"displayName": name, "icon": icon});
     B64.encode(Sha256::digest(instrument.to_string()))
 }
 
@@ -115,10 +116,8 @@ pub(super) async fn offer(
     let icon = STANDARD.encode(include_bytes!(
         "../../../../apps/website/public/brand/dassie-mark-small.svg"
     ));
-    let instrument = json!({
-        "displayName": "Dassie · Test USD",
-        "icon": format!("data:image/svg+xml;base64,{icon}"),
-    });
+    let icon = format!("data:image/svg+xml;base64,{icon}");
+    let display_name = "Dassie · Test USD";
     let offer = Offer {
         challenge: B64.encode(random_bytes::<32>(node)),
         redirect,
@@ -127,14 +126,14 @@ pub(super) async fn offer(
         handles: keys.iter().map(|k| k.handle).collect(),
         name,
         total: json!({"currency":"USD","value":value}),
-        instrument_hash: digest(&instrument),
+        instrument_hash: digest(display_name, &icon),
     };
     let ids: Vec<_> = keys.iter().map(|key| B64.encode(&key.id)).collect();
     let mut params = json!({
         "challenge": offer.challenge,
         "rpId": rp,
         "credentialIds": ids,
-        "instrument": instrument,
+        "instrument": {"displayName": display_name, "icon": icon},
         "payeeOrigin": origins.origin,
         "total": offer.total,
     });
@@ -180,7 +179,20 @@ struct Payment {
     rp_id: String,
     payee_name: Option<String>,
     total: Value,
-    instrument: Value,
+    instrument: Instrument,
+    /// Logos the caller may add to the dialog. The node never offers any.
+    #[serde(default)]
+    payment_entities_logos: Vec<Value>,
+}
+
+/// What the dialog showed of the instrument. Other members say how to show
+/// it, as `iconMustBeShown` does, and browsers may sign those too.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Instrument {
+    display_name: String,
+    icon: String,
+    details: Option<String>,
 }
 
 impl Offer {
@@ -195,7 +207,10 @@ impl Offer {
             && payment.rp_id == self.rp
             && payment.payee_name == self.name
             && payment.total == self.total
-            && digest(&payment.instrument) == self.instrument_hash
+            && payment.payment_entities_logos.is_empty()
+            && payment.instrument.details.is_none()
+            && digest(&payment.instrument.display_name, &payment.instrument.icon)
+                == self.instrument_hash
     }
 
     fn verify(&self, response: &Response, key: &[u8]) -> Option<u32> {
@@ -307,7 +322,7 @@ mod tests {
             handles: vec![1],
             name: Some("Shop".into()),
             total: json!({"currency":"USD","value":"1.00"}),
-            instrument_hash: digest(&instrument),
+            instrument_hash: digest("Test USD", "https://payer.test/icon"),
         };
         let data = json!({
             "type":"payment.get","challenge":offer.challenge,"origin":offer.origins.origin,
@@ -338,6 +353,21 @@ mod tests {
             let mut changed = data.clone();
             *changed.pointer_mut(path).unwrap() = json!("other");
             assert!(!matches(&offer, &changed), "{path}");
+        }
+        for (path, field, value, allowed) in [
+            ("/payment", "paymentEntitiesLogos", json!([]), true),
+            (
+                "/payment",
+                "paymentEntitiesLogos",
+                json!([{"url":"https://shop.test/bank.png","label":"Bank"}]),
+                false,
+            ),
+            ("/payment/instrument", "iconMustBeShown", json!(true), true),
+            ("/payment/instrument", "details", json!("Free"), false),
+        ] {
+            let mut changed = data.clone();
+            changed.pointer_mut(path).unwrap()[field] = value;
+            assert_eq!(matches(&offer, &changed), allowed, "{field}");
         }
         data["origin"] = json!("https://frame.test");
         assert!(!matches(&offer, &data));

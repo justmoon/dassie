@@ -349,7 +349,8 @@ fn https_origin(value: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractRequest {
-    /// Origins required when asking for payment confirmation.
+    /// Origins that may confirm the payment. Without them a request for
+    /// `spc` gets no offer, only the redirect if it asked for that too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spc: Option<SpcOrigins>,
     /// Redirect, SPC or both.
@@ -479,11 +480,10 @@ impl GrantRequest {
         let spc = interact.start.iter().any(|start| start == "spc");
         let start_valid = (redirect || spc)
             && (redirect || interact.finish.is_none())
-            && spc == interact.spc.is_some()
+            && (spc || interact.spc.is_none())
             && interact.spc.as_ref().is_none_or(|o| {
                 https_origin(&o.origin) && o.frame_origin.as_deref().is_none_or(https_origin)
-            })
-            && (!spc || interact.start.len() == 1 + usize::from(redirect));
+            });
         if spc && !redirect && !self.needs_owner() {
             return Err(ErrorCode::InvalidInteraction);
         }
@@ -830,7 +830,16 @@ mod tests {
             assert_eq!(grant.validate(), Err(ErrorCode::InvalidRequest));
         }
         let interaction = grant.interact.as_mut().unwrap();
+        // The Open Payments draft has no origins: not an error, so that the
+        // client still gets its redirect.
         interaction.spc = None;
+        assert_eq!(grant.validate(), Ok(()));
+        let interaction = grant.interact.as_mut().unwrap();
+        interaction.start.retain(|start| start == "redirect");
+        interaction.spc = Some(SpcOrigins {
+            origin: "https://shop.test".into(),
+            frame_origin: None,
+        });
         assert_eq!(grant.validate(), Err(ErrorCode::InvalidRequest));
         assert!(
             serde_json::from_str::<ContinueRequest>(r#"{"spc":null}"#)

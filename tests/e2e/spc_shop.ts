@@ -82,7 +82,7 @@ export async function shop(
       client: origin + "/client",
       access_token: { access: [access] },
     });
-  async function prepare(start = ["spc", "redirect"]) {
+  async function prepare(start = ["spc", "redirect"], named = true) {
     const receive = await grant(payee, {
       type: "incoming-payment",
       actions: ["create", "read"],
@@ -118,7 +118,7 @@ export async function shop(
           limits: { receiver: incoming.id, debitAmount: quote.debitAmount },
         }],
       },
-      interact: { start, spc: { origin } },
+      interact: { start, ...(named && { spc: { origin } }) },
     });
     const resume = (body: object) =>
       signed<Token>(
