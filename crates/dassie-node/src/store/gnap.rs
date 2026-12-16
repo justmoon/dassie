@@ -351,6 +351,55 @@ impl Store {
         Ok(changed == 1)
     }
 
+    /// Consume the challenge even on failure. Match it independently of
+    /// the poll timestamp, so a concurrent poll cannot resurrect a proof.
+    pub(crate) fn finish_spc(
+        &self,
+        id: PaymentId,
+        challenge: &str,
+        redirect: bool,
+        now: u64,
+        proof: Option<(i64, u32, &TokenRow)>,
+    ) -> Result<bool, StoreError> {
+        let mut connection = self.lock();
+        let tx = connection.transaction()?;
+        let claimed = tx.execute_cached(
+            &format!("UPDATE gnap_grants SET interaction=json_remove(interaction, '$.spc'), revision={NEXT_REVISION}
+             WHERE id=?1 AND state='pending' AND json_extract(interaction, '$.spc.challenge')=?2"),
+            params![id.0.as_slice(), challenge],
+        )?;
+        if claimed != 1 {
+            return Ok(false);
+        }
+        // Check for revocation and counter races under the same lock as
+        // approval. Authenticators without a counter always report zero.
+        let mut approved = false;
+        if let Some((handle, count, token)) = proof
+            && tx.execute_cached(
+                "UPDATE payment_passkeys SET sign_count=?2 WHERE id=?1
+                AND (sign_count<?2 OR (sign_count=0 AND ?2=0))",
+                params![handle, count],
+            )? == 1
+        {
+            insert_token(&tx, token)?;
+            approved = true;
+        }
+        if approved || !redirect {
+            tx.execute_cached(
+                "UPDATE gnap_grants SET state=?2,decided_at_ms=?3,
+                interaction=json_set(interaction,'$.finalized',json('true'),'$.finish',NULL)
+                WHERE id=?1",
+                params![
+                    id.0.as_slice(),
+                    if approved { "approved" } else { "denied" },
+                    to_sql_time(now)
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(approved)
+    }
+
     /// Writes a grant's interaction, and the token its continuation issued
     /// if any, in one transaction, if the interaction and state are still
     /// what the caller read: false otherwise, when another request or the

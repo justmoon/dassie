@@ -1,6 +1,6 @@
 //! Payment credentials are unique and bounded across all hostnames.
 use super::{Cached, Store, StoreError, from_sql_time, to_sql_time};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 pub(crate) const MAX_PASSKEYS: u32 = 16;
 pub(crate) const MAX_NAME_BYTES: usize = 64;
@@ -19,7 +19,42 @@ pub(crate) struct Credential<'a> {
     pub sign_count: u32,
 }
 
+/// The local handle is never reused, even if a credential is registered again.
+pub(crate) struct OfferedKey {
+    pub handle: i64,
+    pub id: Vec<u8>,
+}
+
 impl Store {
+    pub(crate) fn payment_keys(&self, rp: &str) -> Result<Vec<OfferedKey>, StoreError> {
+        let connection = self.lock();
+        let mut stmt = connection.prepare_cached(
+            "SELECT id, credential_id FROM payment_passkeys WHERE rp_id=?1 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![rp, MAX_PASSKEYS], |row| {
+            Ok(OfferedKey {
+                handle: row.get(0)?,
+                id: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn payment_key(
+        &self,
+        rp: &str,
+        id: &[u8],
+    ) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+        Ok(self
+            .lock()
+            .query_row_cached(
+                "SELECT id, public_key FROM payment_passkeys WHERE rp_id=?1 AND credential_id=?2",
+                params![rp, id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     pub(crate) fn passkeys(&self) -> Result<Vec<Passkey>, StoreError> {
         let connection = self.lock();
         let mut stmt = connection.prepare_cached(
@@ -37,12 +72,7 @@ impl Store {
     }
 
     pub(crate) fn excluded_credentials(&self, rp: &str) -> Result<Vec<Vec<u8>>, StoreError> {
-        let connection = self.lock();
-        let mut stmt = connection.prepare_cached(
-            "SELECT credential_id FROM payment_passkeys WHERE rp_id = ?1 ORDER BY id LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![rp, MAX_PASSKEYS], |row| row.get(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(self.payment_keys(rp)?.into_iter().map(|k| k.id).collect())
     }
 
     /// Check capacity and uniqueness in the insert itself, without evicting

@@ -31,6 +31,7 @@ pub mod auth;
 pub mod client;
 pub mod consent;
 pub mod keys;
+mod spc;
 pub mod spending;
 
 use std::net::IpAddr;

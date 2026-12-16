@@ -32,6 +32,7 @@ use super::auth::{
     ACCESS_TOKEN_LIFETIME_MS, OpError, PENDING_GRANT_LIFETIME_MS, grant_fits, new_token,
     random_bytes,
 };
+use super::spc;
 use super::{GRANT_PATH, Names, Urls, WalletAddresses};
 use crate::log::target;
 use crate::node::Node;
@@ -77,6 +78,9 @@ pub struct Interaction {
     /// for before the node kept it: the node's main name then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Pending browser confirmation. Removed on either decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spc: Option<spc::Offer>,
 }
 
 impl Interaction {
@@ -148,7 +152,54 @@ pub async fn request(
     // Before the client's wallet address is read: a request that will not
     // fit costs no fetch. The insert checks again.
     grant_fits(&store.grant_counts(&client, network)?, true)?;
+    let (interaction, redirect, params) =
+        prepare(node, urls, &client, &access, request, now).await?;
+    let id = PaymentId::from_random(random_bytes(node));
+    let (continue_token, continue_hash) = new_token(node);
+    let row = GrantRow {
+        id,
+        state: GrantState::Pending,
+        client,
+        client_key: serde_json::to_string(jwk).map_err(OpError::internal)?,
+        access: serde_json::to_string(&access).map_err(OpError::internal)?,
+        needs_owner: true,
+        continue_token_hash: continue_hash,
+        interaction: Some(interaction.json()?),
+        created_at_ms: now,
+        decided_at_ms: None,
+        expires_at_ms: now + PENDING_GRANT_LIFETIME_MS,
+    };
+    store.insert_grant(&row, None, network, |counts| grant_fits(counts, true))??;
+    changed(node).await;
+    tracing::info!(target: target::PAYMENT, grant = %id, client = %row.client, "a grant waits for the owner");
+    Ok(GrantResponse {
+        interact: Some(InteractResponse {
+            spc: params,
+            redirect: redirect.then(|| {
+                format!(
+                    "{}{GRANT_PATH}/interact/{id}/{}",
+                    urls.origin(),
+                    interaction.key
+                )
+            }),
+            finish: redirect.then_some(interaction.server_nonce),
+        }),
+        access_token: None,
+        continuation: continuation(urls, id, continue_token),
+        subject: None,
+    })
+}
+
+async fn prepare(
+    node: &Node,
+    urls: &Urls,
+    client: &str,
+    access: &[Access],
+    request: &GrantRequest,
+    now: u64,
+) -> Result<(Interaction, bool, Option<serde_json::Value>), OpError> {
     let mut interaction = Interaction {
+        spc: None,
         key: random_text::<INTERACTION_TEXT_BYTES>(node),
         server_nonce: random_text::<INTERACTION_TEXT_BYTES>(node),
         finish: request
@@ -170,41 +221,26 @@ pub async fn request(
         ));
     }
     // The client's public name is only shown: left out if it does not fit.
-    interaction.public_name = public_name(node, &client).await;
+    interaction.public_name = public_name(node, client).await;
     if !interaction.fits()? {
         interaction.public_name = None;
     }
-    let id = PaymentId::from_random(random_bytes(node));
-    let (continue_token, continue_hash) = new_token(node);
-    let row = GrantRow {
-        id,
-        state: GrantState::Pending,
-        client,
-        client_key: serde_json::to_string(jwk).map_err(OpError::internal)?,
-        access: serde_json::to_string(&access).map_err(OpError::internal)?,
-        needs_owner: true,
-        continue_token_hash: continue_hash,
-        interaction: Some(interaction.json()?),
-        created_at_ms: now,
-        decided_at_ms: None,
-        expires_at_ms: now + PENDING_GRANT_LIFETIME_MS,
-    };
-    store.insert_grant(&row, None, network, |counts| grant_fits(counts, true))??;
-    changed(node).await;
-    tracing::info!(target: target::PAYMENT, grant = %id, client = %row.client, "a grant waits for the owner");
-    Ok(GrantResponse {
-        interact: Some(InteractResponse {
-            redirect: format!(
-                "{}{GRANT_PATH}/interact/{id}/{}",
-                urls.origin(),
-                interaction.key
-            ),
-            finish: interaction.server_nonce,
-        }),
-        access_token: None,
-        continuation: continuation(urls, id, continue_token),
-        subject: None,
-    })
+
+    let redirect = request
+        .interact
+        .as_ref()
+        .is_some_and(|i| i.start.iter().any(|m| m == "redirect"));
+    if let Some((offer, params)) = spc::offer(node, urls, access, request, redirect).await? {
+        interaction.spc = Some(offer);
+        if interaction.fits()? {
+            return Ok((interaction, redirect, Some(params)));
+        }
+        interaction.spc = None;
+    }
+    if !redirect {
+        return Err(spc::invalid());
+    }
+    Ok((interaction, true, None))
 }
 
 fn continuation(urls: &Urls, id: PaymentId, token: String) -> Continue {
@@ -241,7 +277,7 @@ fn pending(node: &Node, id: PaymentId, key: &str) -> Result<(GrantRow, Interacti
         return Err(gone());
     }
     let interaction = Interaction::of(&grant)?;
-    if !same(&interaction.key, key) {
+    if interaction.spc.as_ref().is_some_and(|o| !o.redirect) || !same(&interaction.key, key) {
         return Err(gone());
     }
     Ok((grant, interaction))
@@ -273,12 +309,16 @@ pub fn waiting(node: &Node) -> Result<Vec<Waiting>, OpError> {
     rows.into_iter()
         .map(|grant| {
             let interaction = Interaction::of(&grant)?;
-            Ok(Waiting {
+            if interaction.spc.as_ref().is_some_and(|o| !o.redirect) {
+                return Ok(None);
+            }
+            Ok(Some(Waiting {
                 grant,
                 key: interaction.key,
                 public_name: interaction.public_name,
-            })
+            }))
         })
+        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -353,7 +393,7 @@ pub fn state(node: &Node, urls: &Urls, id: PaymentId, key: &str) -> Result<Conse
         return Err(gone());
     }
     let interaction = Interaction::of(&grant)?;
-    if !same(&interaction.key, key) {
+    if interaction.spc.as_ref().is_some_and(|o| !o.redirect) || !same(&interaction.key, key) {
         return Err(gone());
     }
     Ok(match grant.state {
@@ -436,6 +476,7 @@ pub async fn decide(
     approve: bool,
 ) -> Result<Option<String>, OpError> {
     let (_, mut interaction) = pending(node, id, key)?;
+    interaction.spc = None;
     interaction.interact_ref = Some(random_text::<INTERACTION_TEXT_BYTES>(node));
     let state = if approve {
         GrantState::Approved
@@ -471,7 +512,7 @@ pub async fn continue_grant(
     let invalid = |code: ErrorCode, status, description: &str| {
         OpError::new(status, code.as_str(), description.to_string())
     };
-    let continued: ContinueRequest = if body.is_empty() {
+    let mut continued: ContinueRequest = if body.is_empty() {
         ContinueRequest::default()
     } else {
         serde_json::from_slice(body).map_err(|_| {
@@ -484,6 +525,28 @@ pub async fn continue_grant(
     };
     let now = node.now_ms();
     let mut interaction = Interaction::of(&grant)?;
+    if let Some(assertion) = continued.spc.take() {
+        if continued.interact_ref.is_some() {
+            return Err(OpError::invalid("choose one interaction"));
+        }
+        if grant.state != GrantState::Pending
+            || grant.expires_at_ms <= now
+            || interaction.origin.as_deref() != Some(urls.origin())
+        {
+            return Err(spc::invalid());
+        }
+        let offer = interaction.spc.take().ok_or_else(spc::invalid)?;
+        let proof = offer.check(node, assertion)?;
+        return issue(
+            node,
+            urls,
+            grant,
+            interaction,
+            continue_token,
+            Some((offer, proof)),
+        )
+        .await;
+    }
     match grant.state {
         GrantState::Pending if grant.expires_at_ms <= now => Err(invalid(
             ErrorCode::InvalidContinuation,
@@ -524,7 +587,7 @@ async fn finalize(
     node: &Node,
     urls: &Urls,
     grant: GrantRow,
-    mut interaction: Interaction,
+    interaction: Interaction,
     continued: &ContinueRequest,
     continue_token: String,
 ) -> Result<GrantResponse, OpError> {
@@ -547,6 +610,17 @@ async fn finalize(
     if !reference_valid {
         return Err(invalid("the interaction reference is wrong"));
     }
+    issue(node, urls, grant, interaction, continue_token, None).await
+}
+
+async fn issue(
+    node: &Node,
+    urls: &Urls,
+    grant: GrantRow,
+    mut interaction: Interaction,
+    continue_token: String,
+    confirmation: Option<(spc::Offer, Option<(i64, u32)>)>,
+) -> Result<GrantResponse, OpError> {
     let now = node.now_ms();
     let mut access: Vec<Access> = serde_json::from_str(&grant.access).map_err(OpError::internal)?;
     super::auth::rebase_access(urls, &mut access);
@@ -565,12 +639,28 @@ async fn finalize(
     interaction.finalized = true;
     interaction.continued_at_ms = now;
     // Once: of two continuations at the same moment, one issues it.
-    if !node.store().update_interaction(
+    if let Some((offer, proof)) = confirmation {
+        let checked = proof
+            .filter(|_| now < grant.expires_at_ms)
+            .zip(token.as_ref())
+            .map(|((handle, count), (_, row))| (handle, count, row));
+        if !node
+            .store()
+            .finish_spc(grant.id, &offer.challenge, offer.redirect, now, checked)?
+        {
+            changed(node).await;
+            return Err(spc::invalid());
+        }
+    } else if !node.store().update_interaction(
         &grant,
         &interaction.json()?,
         token.as_ref().map(|(_, row)| row),
     )? {
-        return Err(invalid("the grant was continued already; rotate its token"));
+        return Err(OpError::new(
+            401,
+            ErrorCode::InvalidContinuation.as_str(),
+            "the grant was continued already; rotate its token",
+        ));
     }
     changed(node).await;
     let subject = match &interaction.subject {
@@ -644,6 +734,7 @@ mod tests {
             public_name: None,
             continued_at_ms: 0,
             finalized: false,
+            spc: None,
             origin: Some("https://pay.example.com".into()),
         };
         let mut decided = full.clone();

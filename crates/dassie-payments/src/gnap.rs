@@ -319,7 +319,7 @@ pub struct SpcOrigins {
 fn https_origin(value: &str) -> bool {
     Uri::parse(value).is_ok_and(|uri| {
         let host = uri.host();
-        let valid_host = host.parse::<core::net::IpAddr>().is_ok()
+        let valid_host = host.parse::<core::net::Ipv4Addr>().is_ok()
             || host
                 .strip_prefix('[')
                 .and_then(|v| v.strip_suffix(']'))
@@ -802,6 +802,42 @@ mod tests {
 
     fn request(json: &str) -> GrantRequest {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn spc_needs_the_origins_of_the_shop_and_any_checkout_frame() {
+        let mut grant = request(
+            r#"{"access_token":{"access":[{"type":"outgoing-payment","actions":["create"],"identifier":"https://payer.test/pay/usd"}]},"client":"https://shop.test/pay","interact":{"start":["redirect","spc"],"spc":{"origin":"https://shop.test:8443","frameOrigin":"https://checkout.test"}}}"#,
+        );
+        assert_eq!(grant.validate(), Ok(()));
+        for origin in [
+            "http://shop.test",
+            "https://shop.test/path",
+            "https://shop.test?x",
+            "https://bad@shop.test",
+            "https://shop.test:65536",
+            "https://shop.test#x",
+            "https://shop.test:bad",
+        ] {
+            grant
+                .interact
+                .as_mut()
+                .unwrap()
+                .spc
+                .as_mut()
+                .unwrap()
+                .frame_origin = Some(origin.into());
+            assert_eq!(grant.validate(), Err(ErrorCode::InvalidRequest));
+        }
+        let interaction = grant.interact.as_mut().unwrap();
+        interaction.spc = None;
+        assert_eq!(grant.validate(), Err(ErrorCode::InvalidRequest));
+        assert!(
+            serde_json::from_str::<ContinueRequest>(r#"{"spc":null}"#)
+                .unwrap()
+                .spc
+                .is_some()
+        );
     }
 
     #[test]
