@@ -112,6 +112,7 @@
         "The consent page for apps, a notice on every page while an app waits for the owner wherever it sent them, the apps it has let in, and their grants",
         "The network as the node routes over it, its peers online and offline, bans, and the node's settings; a peer's details list each settlement method with what is owed on it, and a ledger being removed says the node is settling up with its peers first",
         "Names for the node: registering one, how it stands with each registrar, and renewing it",
+        "In Settings, register a payment passkey at the node's hostname, rename it or revoke it",
         "The owner's sessions and paired devices, and on the node's own machine a QR code that pairs a new app",
         "Debug pages, and live data over RPC streams, asked for again every few seconds where no stream carries it yet"
       ]
@@ -248,7 +249,7 @@
       "does": [
         "A fresh install through `dassie init` and browser setup, with Pebble as the certificate authority",
         "BTP payments, and the two-node and six-node scenarios routing across hops on the stub with unlimited trust, which never settles",
-        "Open Payments, including a third party's full flow with consent in the wallet, and through a front door to a node without a hostname, whose owner approves in the wallet on `localhost`",
+        "Open Payments, including a shop that pays with a passkey or falls back to wallet consent, and through a front door to a node without a hostname, whose owner approves in the wallet on `localhost`",
         "Settlement hubs as smoke tests of the real binary, whose members' logic the node's daemon tests check: a hub founded on the fake XRP Ledger through its sponsor's RPC and run by validators from their validator files, its members joining and peering over it, and a STREAM client paying dollars on the stub across it as XRP; an XRP hub and a DSUSD hub whose members, in one or both, join and peer over the hubs they share; the wallet shows a member its hub and where to deposit",
         "DSUSD in an owner book on the XRP Ledger: the issuer's mint booked, and the issuer freezing the line and clawing back",
         "Mainnet's schemes in the live realm, by the dev switch, on the fake ledger's mainnet: a node holds XRP and RLUSD in owner books on one account, at addresses under `g.`, books the RLUSD its issuer mints, and books a deposit once, across a restart too",
@@ -377,6 +378,7 @@
       "w": 250,
       "desc": "The only part that does IO. It wires the sans-IO cores below to sockets, the database and the clock. Every service is a supervised task that restarts with backoff if it fails.",
       "does": [
+        "Registers payment passkeys at the wallet origin and verifies a shop’s signed payment confirmation before issuing its grant token",
         "The database and its migrations, HTTPS and IPC listeners, TLS and ACME, the owner's login",
         "The engine: ledger, connector, BTP server and STREAM receiver",
         "Runs only the ledgers of its realm, test or live; the live realm is refused where it is set, at start and as a ledger activates, unless a dev switch that only builds with debug assertions honour turns it on",
@@ -635,7 +637,7 @@
       "desc": "Open Payments without IO: wallet addresses and their resources, GNAP grants, HTTP message signatures, payment pointers. The node serves it over HTTPS.",
       "does": [
         "HTTP message signatures (RFC 9421) and content digests (RFC 9530), and the node's signature on its answers, which Dassie-aware clients check against the node ID",
-        "GNAP grant requests, access rules and the interaction hash",
+        "GNAP grant requests, redirect and payment confirmation interactions, access rules and the interaction hash",
         "Wallet addresses, incoming payments, quotes and outgoing payments",
         "Repeating intervals for grant limits",
         "Payment pointers and recipients, for Send",

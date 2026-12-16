@@ -35,8 +35,9 @@ let
       (root + "/testdata/release")
       (root + "/testdata/tls")
     ];
-    # The RPC contract its build script generates its messages from.
+    # The RPC contract and the mark shown by the browser for SPC.
     dassie-node = [
+      (root + "/apps/website/public/brand/dassie-mark-small.svg")
       (root + "/proto")
       (root + "/testdata/tls")
     ];

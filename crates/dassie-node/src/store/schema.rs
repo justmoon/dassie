@@ -41,6 +41,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     MIGRATION_16,
     MIGRATION_17,
     MIGRATION_18,
+    MIGRATION_19,
 ];
 
 /// The schema version this code writes.
@@ -839,12 +840,28 @@ ALTER TABLE peer_methods ADD COLUMN confirm_at INTEGER NOT NULL DEFAULT 0
   CHECK (confirm_at >= 0);
 ";
 
+// Never reuse a management handle after revocation. A stale settings tab
+// must not revoke a different credential.
+const MIGRATION_19: &str = "
+CREATE TABLE payment_passkeys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 64),
+  rp_id TEXT NOT NULL,
+  credential_id BLOB NOT NULL UNIQUE CHECK (length(credential_id) BETWEEN 1 AND 1023),
+  public_key BLOB NOT NULL CHECK (length(public_key) = 65),
+  sign_count INTEGER NOT NULL CHECK (sign_count BETWEEN 0 AND 4294967295),
+  created_at_ms INTEGER NOT NULL
+) STRICT;
+";
+
 /// Columns that hold secrets: the database inspector never reads them.
 pub const SECRET_COLUMNS: &[(&str, &str)] = &[
     ("node_key", "private_key"),
     ("tls_certificate", "key_pem"),
     ("acme_account", "credentials"),
     ("sessions", "id"),
+    ("payment_passkeys", "credential_id"),
+    ("payment_passkeys", "public_key"),
     ("btp_tokens", "token_hash"),
     ("incoming_payments", "shared_secret"),
     ("gnap_grants", "continue_token_hash"),
@@ -922,6 +939,19 @@ pub const TABLES: &[Table] = &[
             ("created_at_ms", "INTEGER", true, false),
             ("last_used_at_ms", "INTEGER", true, false),
             ("user_agent", "TEXT", true, false),
+        ],
+    },
+    Table {
+        name: "payment_passkeys",
+        without_rowid: false,
+        columns: &[
+            ("id", "INTEGER", false, true),
+            ("name", "TEXT", true, false),
+            ("rp_id", "TEXT", true, false),
+            ("credential_id", "BLOB", true, false),
+            ("public_key", "BLOB", true, false),
+            ("sign_count", "INTEGER", true, false),
+            ("created_at_ms", "INTEGER", true, false),
         ],
     },
     Table {

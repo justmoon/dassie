@@ -153,7 +153,7 @@
       <p>A grant that waits for the owner must:</p>
       <ul>
         <li>
-          ask to interact, with <code>"start": ["redirect"]</code>, and, if it
+          ask to interact with <code>redirect</code> or <a href="#spc">a payment passkey</a> or both. If it
           names a finish, <code>"method": "redirect"</code>, a URI without a
           fragment and a nonce of 1 to 256 bytes;
         </li>
@@ -164,7 +164,7 @@
         </li>
       </ul>
       <p>
-        The owner sees the request on a consent page in their wallet, which
+        With a redirect, the owner sees the request on a consent page in their wallet, which
         says what each side of a payment comes to, as far as it is known.
         <a href="/docs/wallet/grants/">Connect apps</a> shows that side.
       </p>
@@ -175,6 +175,34 @@
         takes the browser back to your finish URI once they approved. After
         a refusal it goes nowhere, as the wallet does; your app learns the
         answer when it continues the grant.
+      </p>
+
+      <h2 id="spc">Payment confirmation in a shop</h2>
+      <p>
+        On the dev network, request one <code>outgoing-payment</code> item
+        with <code>create</code> and optionally <code>read</code>. Set
+        <code>limits.receiver</code> to the incoming payment and
+        <code>limits.debitAmount</code> to the most the shop can take in stub
+        USD. Leave out the interval and subject. Ask for quotes separately.
+      </p>
+      <pre><code>"interact": {
+  "start": ["spc", "redirect"],
+  "spc": { "origin": "https://shop.example" }
+}</code></pre>
+      <p>
+        Use the top page's HTTPS origin. Without it the node offers only the
+        redirect. Add <code>frameOrigin</code> inside
+        <code>spc</code> if a frame on another origin runs checkout. Pass the
+        returned <code>interact.spc</code> to the browser as described in the
+        <a href="https://github.com/interledger/open-payments-specifications/pull/54">Open Payments draft</a>.
+        Send <code>response.details.toJSON()</code> as <code>spc</code> in
+        the signed continuation right away. Leave out <code>interact_ref</code>.
+      </p>
+      <p>
+        If the node offers only redirect, the browser cannot finish or the
+        assertion fails, use the same grant's redirect. Asking only for
+        <code>spc</code> leaves no fallback. After a failure start a new grant.
+        <a href="/docs/build/dev-network/#test-shop">Try the test shop</a>.
       </p>
 
       <h2 id="limits">Limits on outgoing payments</h2>
@@ -327,7 +355,7 @@
             </tr>
             <tr>
               <td>The wait before you continue a grant</td>
-              <td>Five seconds, as <code>continue.wait</code> says</td>
+              <td>Five seconds for polling. Send an SPC assertion right away.</td>
             </tr>
             <tr>
               <td>A quote</td>

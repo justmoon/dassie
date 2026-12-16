@@ -75,6 +75,7 @@ Each file records one choice between real alternatives: the facts that forced it
 | [paid-within-a-tolerance](paid-within-a-tolerance.md) | A payment is paid in full at its amount, and may land a hair over it | payments, stream |
 | [passive-rebalancing](passive-rebalancing.md) | Nodes rebalance passively: inventory pricing, published prices and market makers | connector, rate-feed, settlement |
 | [path-failures-retried](path-failures-retried.md) | A sender sends money again after a too-low rate or a node's final error, until failures without progress stop it | stream, payments |
+| [payment-passkeys](payment-passkeys.md) | The owner registers payment passkeys at the node’s own hostname | rpc, wallet, node |
 | [peer-protocol-v1](peer-protocol-v1.md) | Peer protocol: v0 or v1 | peer-protocol, identity |
 | [peer-swaps](peer-swaps.md) | Nodes swap assets with their peers, priced by snapshots of ladders per asset | connector, rate-feed, peer-protocol, network, market-maker-vm |
 | [peering-lifecycle](peering-lifecycle.md) | Peering lifecycle and liveness | network |
@@ -104,6 +105,7 @@ Each file records one choice between real alternatives: the facts that forced it
 | [settlement-hubs](settlement-hubs.md) | Settlement hubs (design, partly built) | designs/settlement-hubs |
 | [settlement-methods](settlement-methods.md) | A peering settles over every hub both nodes are in, and a packet keeps its ledger where it can | network, settlement, connector, peer-protocol |
 | [settlement-offers](settlement-offers.md) | A link state offers the schemes a node takes peers on in one list, each with its scheme's own details | peer-protocol, network, designs/settlement-hubs |
+| [shop-confirmation](shop-confirmation.md) | A shop may ask for a payment passkey on its first eligible grant | payments |
 | [signed-rejects](signed-rejects.md) | A payee signs a release with every Reject over a hub, and a payer disputes a claim of what it released | hubs, designs/settlement-hubs, peer-protocol, connector |
 | [slots-by-liquidity](slots-by-liquidity.md) | A node funds a largest packet per peer in each hub, and takes no more peers than its pool covers once it cannot, ending downlinks first | network, hubs, settlement |
 | [stub-in-debug-builds](stub-in-debug-builds.md) | The stub scheme runs only in builds with debug assertions | settlement, node, wallet, testing |

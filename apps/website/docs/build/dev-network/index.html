@@ -188,6 +188,23 @@ building the wallet and the dashboard…
         <a href="/docs/build/stream/">STREAM on Dassie</a>.
       </p>
 
+      <h2 id="test-shop">Pay in a test shop</h2>
+      <p>
+        Start the two nodes without the proxy. In another terminal at the
+        repository root, start the shop. Both commands use the dev shell.
+      </p>
+      <pre><code><span class="prompt">$</span>nix develop --command node --run dev -- --no-proxy --scenario two-nodes
+<span class="prompt">$</span>nix develop --command node tests/e2e/spc_shop.ts</code></pre>
+      <p>
+        Add a <a href="/docs/wallet/devices/#payment-passkeys">payment passkey</a>
+        in d1's wallet. Open <code>https://localhost:10102</code> in the same
+        browser. Choose <strong>Check out</strong>, then <strong>Confirm with a passkey</strong>.
+        Check the site and the $1.00 limit. The shop checks that d2 receives
+        $0.99 in test dollars. To try the redirect, choose
+        <strong>Approve in the wallet</strong>, approve there, then return to
+        the shop and choose <strong>Finish after approval</strong>.
+      </p>
+
       <h2 id="scenarios">Scenarios, with hubs</h2>
       <p>
         A scenario says how many nodes run, which ledgers each one uses, and

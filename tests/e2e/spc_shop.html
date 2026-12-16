@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test shop · Dassie</title>
+  <style>
+    @font-face { font-family: Figtree; src: url(/figtree.woff2) }
+
+    @font-face { font-family: Fraunces; src: url(/fraunces.woff2) }
+
+    body { margin: 0 auto; padding: 10vh 1.4rem; max-width: 29rem; background: #efe3cf; color: #2b2420; font: 1.15rem/1.5 Figtree,sans-serif }
+
+    h1 { font: 500 2.8rem/1.1 Fraunces,serif; margin: 1.5rem 0 }
+
+    strong { font-weight: 650 }
+    hr { border: none; border-top: 1px solid currentColor }
+
+    button,a { color: inherit; font: inherit; font-weight: 600; cursor: pointer }
+
+    button { border: none; background: #2b2420; color: #fff; border-radius: 2rem; padding: .75rem 1.4rem }
+
+    button:disabled { opacity: .55 }
+    p { margin: 1rem 0 }
+    output { display: block; margin: 1.3rem 0 }
+  </style>
+  <main>
+    <strong>Dassie · Test shop</strong>
+    <h1>One cup of coffee</h1>
+    <hr>
+    <p>Pay d2 from d1 with test dollars. The shop asks for $0.99. You approve a limit of $1.00 to cover the route. No real money moves.</p>
+    <button id="start">Check out</button>
+    <output aria-live="polite"></output>
+    <button id="confirm" hidden>Confirm with a passkey</button>
+    <p><a id="wallet" target="_blank" rel="noopener" hidden>Approve in the wallet ↗</a></p>
+    <button id="finish" hidden>Finish after approval</button>
+  </main>
+  <script type="module">
+    const el = (id) => document.getElementById(id);
+    const status = document.querySelector("output");
+    const bytes = (s) => Uint8Array.fromBase64(s, { alphabet: "base64url" });
+    let order;
+    async function post(path, body) {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Start a new order.");
+      return result;
+    }
+    el("start").onclick = async () => {
+      el("start").disabled = true;
+      status.textContent = "Getting a quote…";
+      try {
+        order = await post("/order", {});
+        el("start").hidden = true;
+        el("wallet").href = order.redirect;
+        el("wallet").hidden = false;
+        const available = order.spc && window.PaymentRequest;
+        el("confirm").hidden = !available;
+        status.textContent = available
+          ? "Check the site and amount before you approve."
+          : "To pay with a passkey, add one in d1’s settings and use a supported browser. You can also approve in the wallet.";
+      } catch (error) {
+        status.textContent = error.message;
+        el("start").disabled = false;
+      }
+    };
+    el("wallet").onclick = () => {
+      el("confirm").hidden = true;
+      el("finish").hidden = false;
+      status.textContent =
+        "Return here after approving the payment in your wallet.";
+    };
+    async function pay(body) {
+      el("finish").disabled = true;
+      el("wallet").hidden = true;
+      status.textContent = "Checking the payment…";
+      try {
+        await post("/" + order.id, body);
+        status.textContent = "Paid. d2 received $0.99 in test dollars.";
+        el("finish").hidden = true;
+      } catch (error) {
+        status.textContent = error.message.includes("invalid_interaction")
+          ? "The wallet couldn’t verify the passkey. You can still approve in the wallet."
+          : error.message;
+        el("wallet").hidden = false;
+        el("finish").disabled = false;
+      }
+    }
+    el("finish").onclick = () => pay({});
+    el("confirm").onclick = async () => {
+      el("confirm").hidden = true;
+      try {
+        const { total, credentialIds, challenge, ...data } = order.spc;
+        const request = new PaymentRequest([{
+          supportedMethods: "secure-payment-confirmation",
+          data: {
+            ...data,
+            challenge: bytes(challenge),
+            credentialIds: credentialIds.map(bytes),
+          },
+        }], { total: { label: "Coffee", amount: total } });
+        if (!await request.canMakePayment()) throw new Error();
+        const response = await request.show();
+        const spc = response.details.toJSON();
+        await response.complete("unknown");
+        await pay({ spc });
+      } catch {
+        status.textContent =
+          "Payment confirmation didn’t finish. You can still approve in the wallet.";
+      }
+    };
+  </script>
+</html>

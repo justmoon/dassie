@@ -168,7 +168,7 @@
             <tr>
               <td><code>POST</code></td>
               <td><code>/gnap/continue/&lt;id&gt;</code></td>
-              <td>Continues a grant once the owner has decided</td>
+              <td>Continues a grant by polling, a redirect reference or a signed payment confirmation</td>
             </tr>
             <tr>
               <td><code>DELETE</code></td>
@@ -350,6 +350,11 @@
               <td><code>400</code></td>
               <td><code>invalid_request</code></td>
               <td>The request is malformed</td>
+            </tr>
+            <tr>
+              <td><code>400</code></td>
+              <td><code>invalid_interaction</code></td>
+              <td>No requested payment confirmation is available or its proof failed</td>
             </tr>
             <tr>
               <td><code>401</code></td>

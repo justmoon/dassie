@@ -111,6 +111,11 @@ message Request {
     ClaimPairingRequest claim_pairing = 44;
     ListDevicesRequest list_devices = 45;
     RevokeDeviceRequest revoke_device = 46;
+    BeginPaymentPasskeyRequest begin_payment_passkey = 149;
+    FinishPaymentPasskeyRequest finish_payment_passkey = 150;
+    ListPaymentPasskeysRequest list_payment_passkeys = 151;
+    RenamePaymentPasskeyRequest rename_payment_passkey = 152;
+    RevokePaymentPasskeyRequest revoke_payment_passkey = 153;
 
     // UNAVAILABLE from here on while the node's ledger is not running: before
     // setup, or for a moment after a failure.
@@ -257,6 +262,11 @@ message Response {
     ClaimPairingResponse claim_pairing = 44;
     ListDevicesResponse list_devices = 45;
     RevokeDeviceResponse revoke_device = 46;
+    BeginPaymentPasskeyResponse begin_payment_passkey = 149;
+    FinishPaymentPasskeyResponse finish_payment_passkey = 150;
+    ListPaymentPasskeysResponse list_payment_passkeys = 151;
+    RenamePaymentPasskeyResponse rename_payment_passkey = 152;
+    RevokePaymentPasskeyResponse revoke_payment_passkey = 153;
 
     ListLedgersResponse list_ledgers = 50;
     AddSettlementSchemeResponse add_settlement_scheme = 51;

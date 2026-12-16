@@ -513,6 +513,8 @@ pub struct Node {
     revocations: broadcast::Sender<Revocation>,
     /// The pairing waiting to be claimed, if any.
     pairing: Mutex<Option<devices::Pairing>>,
+    /// Only the browser session that started enrollment can finish it.
+    pub(crate) passkey_registration: Mutex<Option<PasskeyRegistration>>,
     websockets: Arc<Semaphore>,
     /// Places for RPC sockets without a session, within `websockets`.
     anonymous_sockets: ClientSlots,
@@ -586,6 +588,24 @@ pub(crate) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Most live streams the node serves at once, over all connections.
 pub const MAX_LIVE_STREAMS: usize = 64;
 
+/// One outstanding payment credential enrollment, lost on restart.
+pub(crate) struct PasskeyRegistration {
+    pub session: SessionId,
+    pub challenge: [u8; 32],
+    pub origin: String,
+    pub expires_at_ms: u64,
+}
+
+/// Load the identity once, including the expensive SLH-DSA key generation.
+fn load_identity(
+    store: &Store,
+    keygen: &dyn SlhDsaKeygen,
+) -> Result<Option<Arc<IdentityKey>>, NodeError> {
+    Ok(store
+        .node_key()?
+        .map(|key| Arc::new(IdentityKey::with_keygen(key, keygen))))
+}
+
 /// The token setup asks for: the stored one, or a new one stored. A node
 /// set up already gets one that is never shown, and refused.
 fn setup_token(
@@ -642,10 +662,7 @@ impl Node {
         let peer = PeerSide::new(peer)?;
         let now_ms = clock.now_ms();
         let config = store.config()?;
-        // With its identity, whose SLH-DSA key takes a key generation once.
-        let node_key = store
-            .node_key()?
-            .map(|key| Arc::new(IdentityKey::with_keygen(key, keygen.as_ref())));
+        let node_key = load_identity(&store, keygen.as_ref())?;
         let certificate = certificates::initial(&store, config.hostname.as_ref(), now_ms)?;
         let acme = acme_with(acme_ca_file.as_deref())?;
         let setup_token = setup_token(&store, node_key.is_some(), rng.as_mut())?;
@@ -671,6 +688,7 @@ impl Node {
             acme_last_error: Mutex::new(None),
             revocations: broadcast::Sender::new(16),
             pairing: Mutex::new(None),
+            passkey_registration: Mutex::new(None),
             websockets: Arc::new(Semaphore::new(policies.max_websockets)),
             anonymous_sockets: ClientSlots::new(policies.anonymous_socket_limits()),
             policies,

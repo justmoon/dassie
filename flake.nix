@@ -105,6 +105,7 @@
               ./Cargo.toml
               ./Cargo.lock
               ./clippy.toml
+              ./apps/website/public/brand/dassie-mark-small.svg
               ./crates
               ./proto
               (lib.fileset.difference ./resources ./resources/proof-server)

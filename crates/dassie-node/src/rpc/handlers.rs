@@ -202,6 +202,11 @@ async fn dispatch_more(
             let revoked = node.revoke_sessions(keep).map_err(RpcError::internal)?;
             response::Method::RevokeAllSessions(proto::RevokeAllSessionsResponse { revoked })
         }
+        Method::BeginPaymentPasskey(_)
+        | Method::FinishPaymentPasskey(_)
+        | Method::ListPaymentPasskeys(_)
+        | Method::RenamePaymentPasskey(_)
+        | Method::RevokePaymentPasskey(_) => super::passkeys::dispatch(node, session, method)?,
         Method::ListDevices(_) => {
             let devices = node.devices().map_err(RpcError::internal)?;
             response::Method::ListDevices(proto::ListDevicesResponse {
