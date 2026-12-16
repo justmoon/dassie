@@ -24,6 +24,7 @@ mod ledger;
 #[cfg(test)]
 mod ledger_tests;
 mod outgoing;
+pub(crate) mod passkeys;
 mod payments;
 mod peer;
 mod peer_settings;

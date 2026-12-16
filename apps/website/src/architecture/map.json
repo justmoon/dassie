@@ -112,6 +112,7 @@
         "The consent page for apps, a notice on every page while an app waits for the owner wherever it sent them, the apps it has let in, and their grants",
         "The network as the node routes over it, its peers online and offline, bans, and the node's settings; a peer's details list each settlement method with what is owed on it, and a ledger being removed says the node is settling up with its peers first",
         "Names for the node: registering one, how it stands with each registrar, and renewing it",
+        "In Settings, register a payment passkey at the node's hostname, rename it or revoke it",
         "The owner's sessions and paired devices, and on the node's own machine a QR code that pairs a new app",
         "Debug pages, and live data over RPC streams, asked for again every few seconds where no stream carries it yet"
       ]
@@ -377,6 +378,7 @@
       "w": 250,
       "desc": "The only part that does IO. It wires the sans-IO cores below to sockets, the database and the clock. Every service is a supervised task that restarts with backoff if it fails.",
       "does": [
+        "Checks payment passkey registrations against the wallet origin and keeps the public keys on the node",
         "The database and its migrations, HTTPS and IPC listeners, TLS and ACME, the owner's login",
         "The engine: ledger, connector, BTP server and STREAM receiver",
         "Runs only the ledgers of its realm, test or live; the live realm is refused where it is set, at start and as a ledger activates, unless a dev switch that only builds with debug assertions honour turns it on",

@@ -784,3 +784,90 @@ test(
     }
   },
 );
+
+test("payment passkeys require the phrase and can be renamed and revoked", {
+  skip: missing !== undefined,
+}, async () => {
+  const scenario = await Scenario.temporary("two-nodes", {
+    dassie: DASSIE,
+    portOffset: PORT_OFFSET,
+    env,
+  });
+  const dir = await mkdtemp(join(tmpdir(), "dassie-passkeys-"));
+  const browser = await startBrowser(dir);
+  try {
+    const [d1, d2] = scenario.nodes;
+    const page = await browser.newPage();
+    const errors = watchErrors(page);
+    // Linux Chromium disables the payment dialog even with a virtual
+    // authenticator. Stub only the availability check. Chromium creates the
+    // credential and the real node parses and validates the attestation.
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(
+        PaymentRequest,
+        "securePaymentConfirmationAvailability",
+        {
+          value: () => Promise.resolve("available"),
+        },
+      );
+      const create = navigator.credentials.create.bind(navigator.credentials);
+      navigator.credentials.create = (options) => {
+        const extensions = options?.publicKey?.extensions as {
+          payment?: { isPayment?: boolean };
+        } | undefined;
+        if (
+          extensions?.payment?.isPayment !== true ||
+          options?.publicKey?.authenticatorSelection?.userVerification !==
+            "required"
+        ) {
+          throw new Error("Missing payment credential options");
+        }
+        return create(options);
+      };
+    });
+    const cdp = await page.createCDPSession();
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    await signIn(page, d1);
+    await visit(page, d1, "/settings");
+    await text(page, "passkeys-none");
+    await click(page, "add-passkey");
+    await type(page, "passkey-name", "My laptop");
+    await type(page, "passkey-input", d2.identity.phrase);
+    await click(page, "passkey-submit");
+    assertMatch(await text(page, "passkey-error"), /does not match/);
+    await type(page, "passkey-input", d1.identity.phrase);
+    await click(page, "passkey-submit");
+    assertMatch(await text(page, "payment-passkey"), /My laptop/);
+    await click(page, "rename-passkey");
+    await type(page, "passkey-name", "Office");
+    await click(page, "save-passkey");
+    await until(
+      page,
+      "name saved",
+      () => text(page, "payment-passkey"),
+      (s) => s.includes("Office"),
+    );
+    await visit(page, d1, "/settings");
+    assertMatch(await text(page, "payment-passkey"), /Office/);
+    await click(page, "revoke-passkey");
+    await click(page, "revoke-passkey-confirm");
+    await text(page, "passkeys-none");
+    assertEquals((await d1.rpc.call("listPaymentPasskeys", {})).passkeys, []);
+    assertEquals(errors, []);
+  } finally {
+    await browser.close();
+    const failures = await scenario.stop();
+    await rm(dir, { recursive: true, force: true });
+    assertEquals(failures, []);
+  }
+});

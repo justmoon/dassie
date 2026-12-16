@@ -121,6 +121,8 @@ What must survive a restart. Most of the original's integrity gaps came from sta
 
 Deliberately not kept: ILP packets in flight (their pending transfers were never on disk, so the books stand as if they were rejected), ACME challenge tokens (the daemon that serves them runs the order) and a pairing's secret (it works for minutes; the owner starts another).
 
+The node keeps a bounded set of [payment passkeys](rpc.md#payment-passkeys) across restarts. A full set refuses enrollment. The inspector hides credential IDs and public keys because both can identify the owner across requests.
+
 ### Secrets at rest
 
 ([secrets-at-rest](../decisions/secrets-at-rest.md))

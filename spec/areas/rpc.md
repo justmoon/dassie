@@ -38,6 +38,12 @@ An owner app is paired with the node through a device key, an Ed25519 key it mak
 - **A device that is not paired may call only `GetBasicState` and `ClaimPairing`,** which pairs the key its stream proved under the name it gives. Its stream lasts only as long as an anonymous socket does, whatever it sends, so that streams nobody can use do not hold the places of the owner's apps at a relay; once paired, the app connects again. The node keeps a bounded list of devices; a full list refuses a new one rather than dropping one the owner paired.
 - **The device is checked on every call,** as a session is. Revoking it closes its streams, as a session's end closes its sockets.
 
+## Payment passkeys
+
+Only a signed-in browser with a fresh login proof starts enrollment. The node keeps one challenge in memory. A new start replaces it, a restart forgets it, and the first finish by the same session consumes it even on failure. The wallet origin must match the configured HTTPS origin at both ends of registration, including the port. The relying party is the hostname alone ([payment-passkeys](../decisions/payment-passkeys.md)).
+
+The owner may list, rename or revoke credentials through any owner transport. The list identifies each by a local handle that is never reused. Only enrollment needs the existing credential IDs, restricted to the same relying party, so the browser can avoid duplicates.
+
 ## A session's end closes its sockets
 
 Every way a session ends (logout, revocation, expiry, eviction for a newer one) closes its sockets with the close code `SESSION_ENDED` (4001, `http/ws.rs`). The node stops reading, lets the calls in flight answer for a moment, then closes. The wallet's client reports it, and the page returns to the login screen.

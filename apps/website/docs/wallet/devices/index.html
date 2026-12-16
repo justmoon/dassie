@@ -130,6 +130,28 @@
         <a href="/docs/build/owner-apps/">Owner apps</a>, and
         <a href="https://github.com/justmoon/dassie/blob/main/spec/areas/rpc.md#paired-devices">paired devices in the spec</a>.
       </p>
+
+      <h2 id="payment-passkeys">Payment passkeys</h2>
+      <p>
+        You can add a payment passkey now. Paying with it is
+        <a href="/docs/project/roadmap/#payment-passkeys">not there yet</a>.
+        Keep your 20 words for signing in and restoring your wallet.
+      </p>
+      <ol class="steps">
+        <li>Open your wallet at your node's own hostname in a browser that supports payment passkeys.</li>
+        <li>In <strong>Settings</strong>, find <strong>Payment passkeys</strong> and select <strong>Add a passkey</strong>.</li>
+        <li>Give it a name, enter your wallet's 20 words and select <strong>Create payment passkey</strong>. Follow your device's prompt.</li>
+      </ol>
+      <p>
+        A passkey covers the wallet's addresses at that hostname. When payment
+        confirmation is available, shops may see the same passkey ID and use it
+        to recognize you. See <a href="https://github.com/justmoon/dassie/blob/main/spec/decisions/payment-passkeys.md">why passkeys belong to the hostname</a>.
+      </p>
+      <p>
+        Choose <strong>Rename</strong> to change its name on the node.
+        Choose <strong>Revoke</strong>, then <strong>Revoke it</strong> to
+        remove it from the node. Your device may still keep its copy.
+      </p>
     </main>
     <!-- footer -->
   </body>
