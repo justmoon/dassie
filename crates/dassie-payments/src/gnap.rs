@@ -33,6 +33,8 @@ pub enum ErrorCode {
     TooFast,
     /// The continuation does not exist or is in the wrong state.
     InvalidContinuation,
+    /// No requested interaction was available or its proof failed.
+    InvalidInteraction,
     /// The token cannot be rotated.
     InvalidRotation,
 }
@@ -45,6 +47,7 @@ impl ErrorCode {
             Self::InvalidClient => "invalid_client",
             Self::InvalidRequest => "invalid_request",
             Self::RequestDenied => "request_denied",
+            Self::InvalidInteraction => "invalid_interaction",
             Self::TooFast => "too_fast",
             Self::InvalidContinuation => "invalid_continuation",
             Self::InvalidRotation => "invalid_rotation",
@@ -302,11 +305,54 @@ impl Client {
     }
 }
 
+/// The shop and optional checkout iframe that will invoke SPC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpcOrigins {
+    /// Top-level merchant origin.
+    pub origin: String,
+    /// Origin of a different embedded checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_origin: Option<String>,
+}
+
+fn https_origin(value: &str) -> bool {
+    Uri::parse(value).is_ok_and(|uri| {
+        let host = uri.host();
+        let valid_host = host.parse::<core::net::IpAddr>().is_ok()
+            || host
+                .strip_prefix('[')
+                .and_then(|v| v.strip_suffix(']'))
+                .is_some_and(|v| v.parse::<core::net::Ipv6Addr>().is_ok())
+            || host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            });
+        uri.scheme == "https"
+            && uri.origin() == value
+            && valid_host
+            && uri.authority.strip_prefix(&host).is_some_and(|port| {
+                port.is_empty()
+                    || port.strip_prefix(':').is_some_and(|p| {
+                        p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok()
+                    })
+            })
+    })
+}
+
 /// How the client can send the owner to the authorization server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractRequest {
-    /// Must include `redirect`.
+    /// Origins required when asking for payment confirmation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spc: Option<SpcOrigins>,
+    /// Redirect, SPC or both.
     pub start: Vec<String>,
     /// How to send the owner back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,7 +475,18 @@ impl GrantRequest {
         let Some(interact) = &self.interact else {
             return Ok(());
         };
-        let start_valid = interact.start.iter().any(|start| start == "redirect");
+        let redirect = interact.start.iter().any(|start| start == "redirect");
+        let spc = interact.start.iter().any(|start| start == "spc");
+        let start_valid = (redirect || spc)
+            && (redirect || interact.finish.is_none())
+            && spc == interact.spc.is_some()
+            && interact.spc.as_ref().is_none_or(|o| {
+                https_origin(&o.origin) && o.frame_origin.as_deref().is_none_or(https_origin)
+            })
+            && (!spc || interact.start.len() == 1 + usize::from(redirect));
+        if spc && !redirect && !self.needs_owner() {
+            return Err(ErrorCode::InvalidInteraction);
+        }
         let finish_valid = interact.finish.as_ref().is_none_or(|finish| {
             finish.method == "redirect"
                 && Uri::parse(&finish.uri).is_ok_and(|uri| uri.fragment.is_none())
@@ -617,9 +674,14 @@ pub struct Continue {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractResponse {
     /// The URL to send the owner to.
-    pub redirect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
+    /// Parameters passed to the browser's payment dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spc: Option<serde_json::Value>,
     /// The server's nonce for the interaction hash.
-    pub finish: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
 }
 
 /// A response of `POST /` or `POST /continue/{id}`.
@@ -643,9 +705,20 @@ pub struct GrantResponse {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinueRequest {
+    /// Browser assertion. Interpret its contents only after claiming the challenge.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub spc: Option<serde_json::Value>,
     /// The reference the owner's redirect carried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interact_ref: Option<String>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
 }
 
 /// The interaction hash (RFC 9635 §4.2.3): SHA-256 over the client's nonce,
