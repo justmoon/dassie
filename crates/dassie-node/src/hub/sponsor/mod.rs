@@ -395,7 +395,8 @@ async fn foundings(node: Arc<Node>, shutdown: CancellationToken) {
                 continue;
             };
             let done = sponsor.stage() == Stage::Founded
-                && sponsor.invited().iter().all(|invited| invited.running);
+                && sponsor.invited().iter().all(|invited| invited.running)
+                && !sponsor.watches_resets();
             if done {
                 continue;
             }
@@ -458,10 +459,26 @@ impl Founding {
             let kept = tokio::select! {
                 () = stop.cancelled() => break,
                 Some((index, answer)) = answers.recv() => {
+                    let was_founded = self.sponsor.stage() == Stage::Founded;
                     let changed = self.sponsor.answer(index, clock.now_ms(), answer);
+                    if was_founded && self.sponsor.stage() == Stage::Escrow {
+                        tracing::info!(
+                            target: target::HUB,
+                            nonce = %hex(&self.row.nonce),
+                            "the hub's escrow is unchecked after a testnet reset: setting it up again"
+                        );
+                        self.row.escrow_payment = None;
+                        self.row.escrow_stop = None;
+                        self.row.problem = None;
+                    }
                     !changed || self.save()
                 }
-                Some(event) = escrow.recv() => self.escrow(event),
+                Some(event) = escrow.recv() => {
+                    if matches!(event, escrow::Event::SetUp) {
+                        setting_up = false;
+                    }
+                    self.escrow(event)
+                }
                 () = tokio::time::sleep(wait) => true,
                 () = clock_moved(&mut moves) => true,
             };
@@ -474,11 +491,13 @@ impl Founding {
         asks.wait().await;
     }
 
-    /// Whether the founding is done: the hub founded, and every validator
-    /// runs it.
+    /// Whether the founding is done: the hub founded, every validator runs it,
+    /// and its network never resets (on a network that resets, the sponsor
+    /// keeps watching so it can set the escrow up again after a reset).
     fn done(&self) -> bool {
         self.sponsor.stage() == Stage::Founded
             && self.sponsor.invited().iter().all(|invited| invited.running)
+            && !self.sponsor.watches_resets()
     }
 
     /// Asks validator `index`; its answer, or that none came, goes to

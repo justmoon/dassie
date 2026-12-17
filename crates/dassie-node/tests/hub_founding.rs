@@ -571,6 +571,64 @@ async fn a_sponsor_founds_a_dsusd_hub() {
     net.stop().await;
 }
 
+// spec/designs/settlement-hubs.md#6-deposits-and-withdrawals: after a reset
+// of the test network, the validators write off the hub and mark its escrow
+// unchecked; the sponsor sees f + 1 report it unchecked, clears its old
+// funding payment, and funds and sets up the escrow again at the same
+// address so the validators check it and the hub resumes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_sponsor_sets_up_the_escrow_again_after_a_testnet_reset() {
+    let net = Net::start(|_| {}).await;
+    let founded = found_and_check(&net, &serde_json::json!({})).await;
+    let escrow = dassie_xrpl::AccountId::parse(&founded.escrow).unwrap();
+    let book = format!("{}+xrp", net.network.xrp_scheme);
+    let sponsor_address = ledgers(&net.sponsor)
+        .await
+        .into_iter()
+        .find(|l| l.id == book)
+        .unwrap()
+        .deposit_address;
+    let sponsor_account = dassie_xrpl::AccountId::parse(&sponsor_address).unwrap();
+
+    // Reset the fake XRPL testnet: the escrow and sponsor accounts vanish,
+    // and the validators' followers attest the reset so `escrow_checked`
+    // becomes false.
+    {
+        let mut ledger = net.xrpl.ledger();
+        ledger.reset();
+        ledger.fund(sponsor_account);
+    }
+    assert!(net.xrpl.ledger().balance(escrow).is_none());
+
+    // Wait for all validators to apply the reset (`escrow_checked == false`).
+    until(&net.clock, 1_000, async || {
+        let mut unchecked = 0;
+        for node in &net.validators {
+            unchecked += usize::from(validating(node).await.iter().all(|h| !h.escrow_checked));
+        }
+        unchecked == net.validators.len()
+    })
+    .await;
+
+    // Advance past WATCH_EVERY_MS so the sponsor polls the validators,
+    // sees f + 1 report unchecked, clears its old payment, re-funds and
+    // re-sets up the escrow, and all four validators check it again.
+    net.clock
+        .advance(dassie_hub::founding::sponsor::WATCH_EVERY_MS + 1_000);
+    until(&net.clock, 1_000, async || {
+        let mut checked = 0;
+        for node in &net.validators {
+            checked += usize::from(validating(node).await.iter().all(|h| h.escrow_checked));
+        }
+        checked == net.validators.len()
+            && founding(&net.sponsor).await.stage() == proto::HubFoundingStage::Founded
+    })
+    .await;
+    assert!(net.xrpl.ledger().balance(escrow).is_some());
+    assert_eq!(net.xrpl.ledger().owner_count(escrow), Some(1));
+    net.stop().await;
+}
+
 /// The rules of `founded`, decoded.
 fn rules_of(founded: &proto::HubFounding) -> dassie_hub::Rules {
     let bytes = dassie_xrpl::from_hex(&founded.rules).unwrap();
