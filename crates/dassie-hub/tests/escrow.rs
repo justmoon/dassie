@@ -1797,7 +1797,11 @@ fn setup_step_never_disables_master_before_the_trust_line_exists() {
     let SetupStep::Submit(batch) = setup_step(&rules, &master, Some(&now), FEE_BASE) else {
         panic!("prerequisites due");
     };
-    assert_eq!(batch.len(), 3, "List, RequireDest, Trust — no DisableMaster");
+    assert_eq!(
+        batch.len(),
+        3,
+        "List, RequireDest, Trust — no DisableMaster"
+    );
     for tx in &batch {
         let _ = submit(&mut xrpl, tx.blob());
     }

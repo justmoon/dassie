@@ -455,7 +455,9 @@ impl Sponsor {
             }
             Stage::Signing if self.certificate().is_some() => Stage::Certifying,
             Stage::Certifying if count(|i| i.running) >= self.quorum() => Stage::Escrow,
-            Stage::Escrow if self.escrow_set_up && count(|i| i.escrow_checked) >= self.one_honest() => {
+            Stage::Escrow
+                if self.escrow_set_up && count(|i| i.escrow_checked) >= self.one_honest() =>
+            {
                 Stage::Founded
             }
             _ => return false,
@@ -967,6 +969,11 @@ mod tests {
         founding.run(&[]);
         assert_eq!(founding.sponsor.stage(), Stage::Founded);
         assert_eq!(founding.sponsor.deadline(), None);
-        assert!(founding.sponsor.due(founding.now + WATCH_EVERY_MS).is_empty());
+        assert!(
+            founding
+                .sponsor
+                .due(founding.now + WATCH_EVERY_MS)
+                .is_empty()
+        );
     }
 }

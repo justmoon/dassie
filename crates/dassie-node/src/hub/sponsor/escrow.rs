@@ -258,8 +258,9 @@ impl Stop {
 /// Whether `account` exists on a validated ledger.
 async fn account_exists(session: &mut Session, account: AccountId) -> Result<bool, String> {
     match session.call(|id| api::account_info(id, account)).await? {
-        Ok(result) => Ok(api::account_settings_result(&result)
-            .is_some_and(|settings| settings.validated)),
+        Ok(result) => {
+            Ok(api::account_settings_result(&result).is_some_and(|settings| settings.validated))
+        }
         Err(error) if error.error == "actNotFound" => Ok(false),
         Err(error) => Err(format!("the XRPL server refused: {}", error.error)),
     }
