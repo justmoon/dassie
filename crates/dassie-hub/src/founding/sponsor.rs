@@ -434,10 +434,11 @@ impl Sponsor {
         let Some(invited) = self.invited.get_mut(index) else {
             return false;
         };
-        let changed = !invited.running || invited.escrow_checked != escrow_checked;
+        let was_running = invited.running;
+        let changed = !was_running || invited.escrow_checked != escrow_checked;
         invited.running = true;
         invited.escrow_checked = escrow_checked;
-        if founded {
+        if founded && was_running {
             invited.reported_unchecked = !escrow_checked;
         }
         invited.refusal = None;

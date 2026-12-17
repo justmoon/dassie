@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dassie_hub::Rules;
+use dassie_hub::escrow::transactions::Transaction;
 use dassie_hub::escrow::{EscrowSeen, SetupStep, escrow_master, setup_step};
+use dassie_hub::rules::Asset;
 use dassie_identity::IdentityKey;
 use dassie_settlement::{OwnerPaymentState, PaymentFailure};
 use dassie_xrpl::{AccountId, Wallet, api};
@@ -126,6 +128,19 @@ impl Setup {
             SetupStep::Fund => self.fund(escrow).await?,
             SetupStep::Wait => {}
             SetupStep::Submit(transactions) => {
+                // After a testnet reset, a token's issuer may not be
+                // re-created yet: wait before submitting TrustSet rather than
+                // failing tecNO_DST and burning fees on every poll.
+                if let Asset::Token { issuer, .. } = self.rules.terms.asset
+                    && transactions
+                        .iter()
+                        .any(|tx| matches!(tx, Transaction::Trust(_)))
+                    && !account_exists(session, issuer).await?
+                {
+                    self.report("the token's issuer has no account on the XRP Ledger yet".into())
+                        .await;
+                    return Ok(false);
+                }
                 for transaction in transactions {
                     let answer = session
                         .call(|id| api::submit(id, transaction.blob()))
@@ -237,6 +252,16 @@ impl Stop {
                  drop the founding and found again once the owner knows why"
             }
         }
+    }
+}
+
+/// Whether `account` exists on a validated ledger.
+async fn account_exists(session: &mut Session, account: AccountId) -> Result<bool, String> {
+    match session.call(|id| api::account_info(id, account)).await? {
+        Ok(result) => Ok(api::account_settings_result(&result)
+            .is_some_and(|settings| settings.validated)),
+        Err(error) if error.error == "actNotFound" => Ok(false),
+        Err(error) => Err(format!("the XRPL server refused: {}", error.error)),
     }
 }
 
