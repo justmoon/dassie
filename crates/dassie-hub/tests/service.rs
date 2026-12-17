@@ -1284,9 +1284,7 @@ fn a_validator_resumes_from_what_its_host_persisted() {
         // Nothing but that, the hub's version, and the escrow state.
         assert!(list.iter().all(|s| matches!(
             s.statement,
-            Statement::Trimmed { .. }
-                | Statement::Protocol { .. }
-                | Statement::Escrow { .. }
+            Statement::Trimmed { .. } | Statement::Protocol { .. } | Statement::Escrow { .. }
         )));
     }
 }
