@@ -156,6 +156,7 @@ fn hub_status(status: &HubStatus) -> proto::HubStatus {
         }),
         stopped: status.stopped,
         ended: status.ended,
+        escrow_unchecked: status.escrow_unchecked,
     }
 }
 

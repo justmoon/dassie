@@ -184,6 +184,19 @@ pub enum Statement {
         /// The version.
         version: u16,
     },
+    /// Whether a quorum checked the hub's escrow after the block at `height`,
+    /// stamped `timestamp`, from version 3 on
+    /// (spec/designs/settlement-hubs.md#6-deposits-and-withdrawals): with
+    /// answers to `Account` and `Since`, so members send no deposit while
+    /// the escrow waits to be set up and checked after a testnet reset.
+    Escrow {
+        /// The block's height.
+        height: u64,
+        /// Its timestamp.
+        timestamp: Millis,
+        /// Whether a quorum checked the escrow.
+        checked: bool,
+    },
 }
 
 /// A statement with the validator's signature.
@@ -350,6 +363,21 @@ impl Statement {
         })
     }
 
+    /// What `ledger` says of whether a quorum checked the hub's escrow,
+    /// from [`ESCROW_STATEMENT_VERSION`](crate::rules::ESCROW_STATEMENT_VERSION)
+    /// on.
+    #[must_use]
+    pub const fn escrow(ledger: &Ledger) -> Option<Self> {
+        if ledger.version() < crate::rules::ESCROW_STATEMENT_VERSION {
+            return None;
+        }
+        Some(Self::Escrow {
+            height: ledger.height(),
+            timestamp: ledger.timestamp(),
+            checked: ledger.escrow().checked,
+        })
+    }
+
     /// The height it is as of.
     #[must_use]
     pub const fn height(&self) -> u64 {
@@ -360,7 +388,8 @@ impl Statement {
             | Self::Trimmed { height, .. }
             | Self::Holds { height, .. }
             | Self::Issuer { height, .. }
-            | Self::Protocol { height, .. } => *height,
+            | Self::Protocol { height, .. }
+            | Self::Escrow { height, .. } => *height,
         }
     }
 }
@@ -803,6 +832,7 @@ impl Encode for Statement {
                 Self::Final { .. } | Self::Trimmed { .. } => 8,
                 Self::Issuer { .. } => 8 + 1 + 8 + 1,
                 Self::Protocol { .. } => 8 + 2,
+                Self::Escrow { .. } => 8 + 1,
                 Self::Account { account, .. } => {
                     32 + 1 + account.map_or(0, |(_, view)| 4 + view.encoded_len())
                 }
@@ -838,20 +868,7 @@ impl Encode for Statement {
                 writer.write_u64(*height);
                 writer.write_u64(*timestamp);
             }
-            Self::Account {
-                height,
-                key,
-                account,
-            } => {
-                writer.write_u8(2);
-                writer.write_u64(*height);
-                write_key(writer, key);
-                writer.write_bool(account.is_some());
-                if let Some((number, view)) = account {
-                    writer.write_u32(number.0);
-                    view.encode_to(writer);
-                }
-            }
+            Self::Account { .. } => self.encode_account(writer),
             Self::Trimmed { height, below } => {
                 writer.write_u8(3);
                 writer.write_u64(*height);
@@ -881,11 +898,40 @@ impl Encode for Statement {
                 writer.write_u64(*timestamp);
                 writer.write_u16(*version);
             }
+            Self::Escrow {
+                height,
+                timestamp,
+                checked,
+            } => {
+                writer.write_u8(8);
+                writer.write_u64(*height);
+                writer.write_u64(*timestamp);
+                writer.write_bool(*checked);
+            }
         }
     }
 }
 
 impl Statement {
+    fn encode_account(&self, writer: &mut Writer<'_>) {
+        let Self::Account {
+            height,
+            key,
+            account,
+        } = self
+        else {
+            return;
+        };
+        writer.write_u8(2);
+        writer.write_u64(*height);
+        write_key(writer, key);
+        writer.write_bool(account.is_some());
+        if let Some((number, view)) = account {
+            writer.write_u32(number.0);
+            view.encode_to(writer);
+        }
+    }
+
     fn encode_holds(&self, writer: &mut Writer<'_>) {
         let Self::Holds {
             height,
@@ -994,6 +1040,11 @@ impl Statement {
                 height,
                 timestamp: reader.read_u64()?,
                 version: reader.read_u16()?,
+            },
+            8 => Self::Escrow {
+                height,
+                timestamp: reader.read_u64()?,
+                checked: reader.read_bool()?,
             },
             5 => {
                 let timestamp = reader.read_u64()?;

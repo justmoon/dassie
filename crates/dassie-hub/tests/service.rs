@@ -480,13 +480,14 @@ fn issuer_heard(net: &mut Network, number: AccountNumber) -> Vec<(u64, Option<u6
         let Ok(Message::Statements(list)) = Message::decode_exact(bytes) else {
             panic!("not statements");
         };
-        // Each answer ends with the issuer's hold, the hub's version, then
-        // its final block.
+        // Each answer ends with the issuer's hold, the hub's version, the
+        // escrow state, then its final block.
         let kinds: Vec<&Statement> = list.iter().map(|s| &s.statement).collect();
         let [
             ..,
             Statement::Issuer { height, .. },
             Statement::Protocol { .. },
+            Statement::Escrow { .. },
             Statement::Final { height: last, .. },
         ] = kinds.as_slice()
         else {
@@ -1280,10 +1281,12 @@ fn a_validator_resumes_from_what_its_host_persisted() {
         let Ok(Message::Statements(list)) = Message::decode_exact(bytes) else {
             panic!("not statements");
         };
-        // Nothing but that, and the hub's version.
+        // Nothing but that, the hub's version, and the escrow state.
         assert!(list.iter().all(|s| matches!(
             s.statement,
-            Statement::Trimmed { .. } | Statement::Protocol { .. }
+            Statement::Trimmed { .. }
+                | Statement::Protocol { .. }
+                | Statement::Escrow { .. }
         )));
     }
 }
@@ -1365,10 +1368,11 @@ fn issuer_told(net: &mut Network, account: AccountNumber) -> Vec<Statement> {
             let Ok(Message::Statements(list)) = Message::decode_exact(bytes) else {
                 panic!("not statements");
             };
-            let [.., issuer, version, last] = list.as_slice() else {
+            let [.., issuer, version, escrow, last] = list.as_slice() else {
                 panic!("too short");
             };
             assert!(matches!(version.statement, Statement::Protocol { .. }));
+            assert!(matches!(escrow.statement, Statement::Escrow { .. }));
             assert!(matches!(last.statement, Statement::Final { .. }));
             issuer.statement.clone()
         })

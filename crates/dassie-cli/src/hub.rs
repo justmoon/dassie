@@ -385,6 +385,12 @@ fn show(status: &proto::HubStatus, now_ms: i64) {
             text(status, status.returned)
         ),
     );
+    if status.escrow_unchecked {
+        line(
+            "Escrow",
+            "not checked yet: no deposits are sent until the hub's sponsor sets it up",
+        );
+    }
     if let Some(held) = issuer_text(status) {
         line("Issuer", &held);
     }
