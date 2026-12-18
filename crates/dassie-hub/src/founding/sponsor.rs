@@ -32,6 +32,11 @@ pub const RETRY_MAX_MS: Millis = 60_000;
 /// checked its escrow, once it is set up.
 pub const STATUS_EVERY_MS: Millis = 5_000;
 
+/// How often a founded hub on a network that resets asks its validators
+/// whether its escrow is still checked, so the sponsor sets it up again
+/// after a reset (spec/designs/settlement-hubs.md#6-deposits-and-withdrawals).
+pub const WATCH_EVERY_MS: Millis = 60_000;
+
 const ENDPOINT_SIZE: Size = Size::range(1, MAX_ENDPOINT_LEN);
 const ENDPOINT_ALPHABET: Alphabet = Alphabet::EMPTY
     .with_range(b'a', b'z')
@@ -86,6 +91,10 @@ pub struct Invited {
     pub escrow_checked: bool,
     /// Its last refusal, until it answers otherwise.
     pub refusal: Option<Refusal>,
+    /// Whether this validator answered that the escrow is unchecked while the
+    /// hub was [`Stage::Founded`]: runtime-only, so a validator that was never
+    /// polled after founding is not counted as reporting a reset.
+    reported_unchecked: bool,
     /// When it is asked next, and how long it waits after a failure.
     next_ms: Millis,
     wait_ms: Millis,
@@ -179,6 +188,15 @@ impl Sponsor {
         self.escrow_set_up
     }
 
+    /// Whether this hub's underlying network can reset: on one that does,
+    /// the sponsor keeps watching the hub after it is founded, so it can set
+    /// the escrow up again after a reset
+    /// (spec/designs/settlement-hubs.md#6-deposits-and-withdrawals).
+    #[must_use]
+    pub const fn watches_resets(&self) -> bool {
+        dassie_xrpl::account::resets(self.terms.network)
+    }
+
     /// The hub's rules, once every validator accepted.
     #[must_use]
     pub fn rules(&self) -> Option<Rules> {
@@ -203,6 +221,14 @@ impl Sponsor {
     fn quorum(&self) -> usize {
         let n = self.invited.len();
         n.saturating_sub(n.saturating_sub(1) / 3)
+    }
+
+    /// One more than f: at least one honest validator.
+    fn one_honest(&self) -> usize {
+        self.invited
+            .len()
+            .saturating_sub(self.quorum())
+            .saturating_add(1)
     }
 
     /// The genesis certificate, once a quorum signed.
@@ -251,6 +277,7 @@ impl Sponsor {
             Stage::Escrow if self.escrow_set_up && !invited.escrow_checked => {
                 self.hub().map(FoundingRequest::Status)
             }
+            Stage::Founded if self.watches_resets() => self.hub().map(FoundingRequest::Status),
             _ => None,
         }
     }
@@ -298,14 +325,22 @@ impl Sponsor {
         let progressed =
             (changed || polled) && self.invited.get(index).is_some_and(|i| i.refusal.is_none());
         self.reschedule(index, now, progressed);
-        if self.advance(now) {
+        let advanced = self.advance(now);
+        if advanced {
+            let watching = self.stage == Stage::Founded && self.watches_resets();
             for invited in &mut self.invited {
-                invited.next_ms = now;
+                invited.reported_unchecked = false;
                 invited.wait_ms = 0;
+                invited.next_ms = if watching && invited.running {
+                    now.saturating_add(WATCH_EVERY_MS)
+                } else {
+                    now
+                };
             }
         }
+        let reset = !advanced && self.reset_escrow(now);
         self.check_invariants();
-        changed
+        changed || advanced || reset
     }
 
     /// The escrow is set up on the underlying ledger: the validators are
@@ -321,14 +356,18 @@ impl Sponsor {
 
     /// Validator `index` is asked again: at once after progress, otherwise
     /// after a wait that doubles; the status of a checked escrow every
-    /// [`STATUS_EVERY_MS`].
+    /// [`STATUS_EVERY_MS`], and of a founded hub on a network that resets
+    /// every [`WATCH_EVERY_MS`].
     fn reschedule(&mut self, index: usize, now: Millis, progressed: bool) {
         let status = self.stage == Stage::Escrow && self.escrow_set_up;
+        let watching = self.stage == Stage::Founded && self.watches_resets();
         self.set(index, |invited| {
             if progressed {
                 invited.wait_ms = 0;
                 invited.next_ms = if status {
                     now.saturating_add(STATUS_EVERY_MS)
+                } else if watching && invited.running {
+                    now.saturating_add(WATCH_EVERY_MS)
                 } else {
                     now
                 };
@@ -391,12 +430,17 @@ impl Sponsor {
         if self.stage < Stage::Certifying {
             return false;
         }
+        let founded = self.stage == Stage::Founded;
         let Some(invited) = self.invited.get_mut(index) else {
             return false;
         };
-        let changed = !invited.running || invited.escrow_checked != escrow_checked;
+        let was_running = invited.running;
+        let changed = !was_running || invited.escrow_checked != escrow_checked;
         invited.running = true;
         invited.escrow_checked = escrow_checked;
+        if founded && was_running {
+            invited.reported_unchecked = !escrow_checked;
+        }
         invited.refusal = None;
         changed
     }
@@ -412,19 +456,39 @@ impl Sponsor {
             Stage::Signing if self.certificate().is_some() => Stage::Certifying,
             Stage::Certifying if count(|i| i.running) >= self.quorum() => Stage::Escrow,
             Stage::Escrow
-                if self.escrow_set_up
-                    && count(|i| i.escrow_checked)
-                        >= self
-                            .invited
-                            .len()
-                            .saturating_sub(self.quorum())
-                            .saturating_add(1) =>
+                if self.escrow_set_up && count(|i| i.escrow_checked) >= self.one_honest() =>
             {
                 Stage::Founded
             }
             _ => return false,
         };
         self.stage = next;
+        true
+    }
+
+    /// Moves a founded hub on a network that resets back to setting its
+    /// escrow up once f + 1 validators report the escrow is no longer
+    /// checked: whether it moved.
+    fn reset_escrow(&mut self, now: Millis) -> bool {
+        if self.stage != Stage::Founded || !self.watches_resets() {
+            return false;
+        }
+        let unchecked = self
+            .invited
+            .iter()
+            .filter(|invited| invited.reported_unchecked)
+            .count();
+        if unchecked < self.one_honest() {
+            return false;
+        }
+        self.stage = Stage::Escrow;
+        self.escrow_set_up = false;
+        for invited in &mut self.invited {
+            invited.escrow_checked = false;
+            invited.reported_unchecked = false;
+            invited.next_ms = now;
+            invited.wait_ms = 0;
+        }
         true
     }
 
@@ -456,6 +520,7 @@ impl Invited {
             running: false,
             escrow_checked: false,
             refusal: None,
+            reported_unchecked: false,
             next_ms: 0,
             wait_ms: 0,
         }
@@ -635,7 +700,7 @@ mod tests {
                 sponsors: &self.listed,
                 max_hubs: 4,
                 endpoint: Some("v.example:443"),
-                network: 1,
+                network: self.sponsor.terms().network,
             };
             let node = &self.nodes[index];
             let from = self.sponsor_key.identity();
@@ -808,6 +873,107 @@ mod tests {
         assert_eq!(
             Sponsor::new(terms(&key), twice),
             Err(FoundingError::Validators)
+        );
+    }
+
+    // spec/designs/settlement-hubs.md#6-deposits-and-withdrawals: on the
+    // testnet, a founded hub keeps watching its validators so that after a
+    // reset it sets the escrow up again once f + 1 report it unchecked,
+    // even if those validators already had `escrow_checked == false` in the
+    // saved founding row from when founding finished.
+    #[test]
+    fn a_founded_testnet_hub_re_sets_up_after_a_reset() {
+        let running = |escrow_checked| Some(FoundingAnswer::Running { escrow_checked });
+        let mut founding = Founding::new();
+        assert!(founding.sponsor.watches_resets());
+        founding.run(&[]);
+        assert_eq!(founding.sponsor.stage(), Stage::Escrow);
+        founding.sponsor.set_escrow_set_up(founding.now);
+        // Only validators 0 and 1 answer checked; 2 and 3 still have
+        // `escrow_checked == false` when Stage::Founded is reached.
+        let now = founding.now;
+        assert_eq!(founding.sponsor.due(now).len(), 4);
+        assert!(founding.sponsor.answer(0, now, running(true)));
+        assert!(founding.sponsor.answer(1, now, running(true)));
+        assert_eq!(founding.sponsor.stage(), Stage::Founded);
+        assert!(!founding.sponsor.invited()[2].escrow_checked);
+        assert!(!founding.sponsor.invited()[3].escrow_checked);
+        // Next watch is scheduled after WATCH_EVERY_MS, not immediately.
+        assert_eq!(founding.sponsor.deadline(), Some(now + WATCH_EVERY_MS));
+
+        // Round-trip through disk encoding (as on restart with an existing
+        // founding row): every validator is due immediately to be polled.
+        let bytes = founding.sponsor.to_vec();
+        let mut restored = Sponsor::decode_exact(&bytes).unwrap();
+        let later = now + WATCH_EVERY_MS;
+        let due = restored.due(later);
+        assert_eq!(due.len(), 4);
+        assert!(
+            due.iter()
+                .all(|(_, req)| matches!(req, FoundingRequest::Status(_)))
+        );
+
+        // One validator reporting unchecked is below f + 1: stays Founded.
+        assert!(!restored.answer(2, later, running(false)));
+        assert_eq!(restored.stage(), Stage::Founded);
+
+        // Second validator reporting unchecked reaches f + 1: even though
+        // both 2 and 3 already had `escrow_checked == false` in the saved row,
+        // `answer` reports a change to persist and moves back to Stage::Escrow.
+        assert!(restored.answer(3, later, running(false)));
+        assert_eq!(restored.stage(), Stage::Escrow);
+        assert!(!restored.escrow_set_up());
+        assert!(restored.invited().iter().all(|i| !i.escrow_checked));
+        // Nothing is polled while the sponsor sets the escrow up again.
+        assert!(restored.due(later + WATCH_EVERY_MS).is_empty());
+
+        // Once the escrow is set up again and f + 1 validators check it,
+        // the hub is Founded again.
+        let re_set = later + 5_000;
+        restored.set_escrow_set_up(re_set);
+        assert_eq!(restored.due(re_set).len(), 4);
+        restored.answer(0, re_set, running(true));
+        restored.answer(1, re_set, running(true));
+        assert_eq!(restored.stage(), Stage::Founded);
+        assert_eq!(restored.deadline(), Some(re_set + WATCH_EVERY_MS));
+    }
+
+    // Mainnet never resets: once founded and every validator runs the hub,
+    // the sponsor asks nothing more.
+    #[test]
+    fn a_founded_mainnet_hub_stops_watching() {
+        let sponsor_key = dassie_identity::TableKeygen::identity_key(&[100; 32]);
+        let nodes: Vec<IdentityKey> = (1..=4)
+            .map(|i| dassie_identity::TableKeygen::identity_key(&[i; 32]))
+            .collect();
+        let invited = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| (node.node_id(), alloc::format!("v{i}.example:443")))
+            .collect();
+        let mut mainnet_terms = terms(&sponsor_key);
+        mainnet_terms.network = dassie_xrpl::network::MAINNET.id;
+        let sponsor = Sponsor::new(mainnet_terms, invited).unwrap();
+        let mut founding = Founding {
+            sponsor,
+            listed: vec![sponsor_key.node_id()],
+            sponsor_key,
+            nodes,
+            records: vec![Vec::new(); 4],
+            now: NOW,
+        };
+        assert!(!founding.sponsor.watches_resets());
+        founding.run(&[]);
+        assert_eq!(founding.sponsor.stage(), Stage::Escrow);
+        founding.sponsor.set_escrow_set_up(founding.now);
+        founding.run(&[]);
+        assert_eq!(founding.sponsor.stage(), Stage::Founded);
+        assert_eq!(founding.sponsor.deadline(), None);
+        assert!(
+            founding
+                .sponsor
+                .due(founding.now + WATCH_EVERY_MS)
+                .is_empty()
         );
     }
 }

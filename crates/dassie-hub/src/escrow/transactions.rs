@@ -354,16 +354,26 @@ pub fn setup_step(
         list.quorum == signer_quorum(rules) && list.entries == signer_entries(rules)
     });
     let lined = !is_token(&rules.terms) || line_set_up(&rules.terms, objects);
-    let missing = [
+    // Never disable the master key in the same batch as a missing
+    // prerequisite: if a prerequisite fails (such as TrustSet with tecNO_DST
+    // before a token's issuer is re-created after a testnet reset), it still
+    // consumes its sequence, and DisableMaster would apply next and leave the
+    // escrow permanently broken. Wait until every prerequisite is confirmed
+    // in a validated ledger before submitting DisableMaster.
+    let prereqs = [
         (!listed).then_some(SetupKind::List),
         (!settings.requires_destination_tag()).then_some(SetupKind::RequireDest),
         (!lined).then_some(SetupKind::Trust),
-        Some(SetupKind::DisableMaster),
     ];
+    let kinds: Vec<SetupKind> = if prereqs.iter().any(Option::is_some) {
+        prereqs.into_iter().flatten().collect()
+    } else {
+        alloc::vec![SetupKind::DisableMaster]
+    };
     SetupStep::Submit(sequenced(
         rules,
         master,
-        missing.into_iter().flatten(),
+        kinds.into_iter(),
         seen.sequence,
         fee,
     ))

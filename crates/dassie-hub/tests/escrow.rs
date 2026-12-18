@@ -217,7 +217,11 @@ impl Hub {
         rules.check().unwrap();
         // The escrow is created by funding it, then set up by its master
         // key, which it disables last.
-        assert_eq!(set_up(&mut xrpl, &rules, &master), 2, "funded, then set up");
+        assert_eq!(
+            set_up(&mut xrpl, &rules, &master),
+            3,
+            "funded, prerequisites set up, then master key disabled"
+        );
         let escrow = master.account();
         let settings =
             api::account_settings_result(&request(&mut xrpl, &api::account_info(1, escrow)))
@@ -1253,14 +1257,14 @@ fn the_sponsor_sets_up_what_is_missing() {
     let SetupStep::Submit(rest) = setup_step(&rules, &master, Some(&now), FEE_BASE) else {
         panic!("more to do");
     };
-    assert_eq!(rest.len(), 2, "RequireDest, then the master key");
+    assert_eq!(rest.len(), 1, "RequireDest before disabling the master key");
     let mut unvalidated = now.clone();
     unvalidated.settings.validated = false;
     assert!(matches!(
         setup_step(&rules, &master, Some(&unvalidated), FEE_BASE),
         SetupStep::Wait
     ));
-    assert_eq!(set_up(&mut xrpl, &rules, &master), 1);
+    assert_eq!(set_up(&mut xrpl, &rules, &master), 2);
     // Set up by another list, the master key disabled: the sponsor can no
     // longer mend it, and the validators never take it.
     let Some(done) = seen(&mut xrpl, master.account()) else {
@@ -1735,7 +1739,7 @@ fn the_sponsor_sets_up_a_token_escrows_line() {
     let SetupStep::Submit(rest) = setup_step(&rules, &master, Some(&now), FEE_BASE) else {
         panic!("more to do");
     };
-    assert_eq!(rest.len(), 2, "the line, then the master key");
+    assert_eq!(rest.len(), 1, "the line before disabling the master key");
     // A line to another currency, made while the master key still signs,
     // is a way in the sponsor kept.
     let mut other = now.clone();
@@ -1757,8 +1761,62 @@ fn the_sponsor_sets_up_a_token_escrows_line() {
         SetupStep::Broken(EscrowFault::Objects)
     ));
     // Otherwise it goes on, and the escrow checks.
-    assert_eq!(set_up(&mut xrpl, &rules, &master), 1);
+    assert_eq!(set_up(&mut xrpl, &rules, &master), 2);
     let done = seen(&mut xrpl, master.account()).unwrap();
     check_escrow(&rules, &done.settings, &done.objects).unwrap();
     assert_eq!(done.objects.lines.len(), 1);
+}
+
+// spec/designs/settlement-hubs.md#6-deposits-and-withdrawals: if a token
+// hub's issuer does not exist yet (as right after a testnet reset),
+// `setup_step` never disables the master key before the trust line is
+// confirmed in a validated ledger, so a failed `TrustSet` (tecNO_DST) can
+// never permanently break the escrow.
+#[test]
+fn setup_step_never_disables_master_before_the_trust_line_exists() {
+    let mut xrpl = FakeLedger::new();
+    let sponsor = dassie_identity::TableKeygen::identity_key(&[10; 32]);
+    let master = escrow_master(&sponsor, TESTNET_NETWORK, &NONCE);
+    let terms = dsusd_terms(&sponsor, master.account());
+    let validators: Vec<Acceptance> = (1..=4)
+        .map(|i| {
+            let node = dassie_identity::TableKeygen::identity_key(&[i; 32]);
+            ValidatorKeys::derive(&node, TESTNET_NETWORK, &NONCE)
+                .unwrap()
+                .accept(&node, &terms, format!("v{i}.example:443"))
+                .unwrap()
+        })
+        .collect();
+    let rules = Rules { terms, validators };
+    xrpl.fund(master.account());
+    xrpl.close();
+    // Wipe the issuer so TrustSet fails with tecNO_DST.
+    xrpl.remove_account(IssuedAsset::DSUSD.issuer);
+    xrpl.close();
+    let now = seen(&mut xrpl, master.account()).unwrap();
+    let SetupStep::Submit(batch) = setup_step(&rules, &master, Some(&now), FEE_BASE) else {
+        panic!("prerequisites due");
+    };
+    assert_eq!(
+        batch.len(),
+        3,
+        "List, RequireDest, Trust — no DisableMaster"
+    );
+    for tx in &batch {
+        let _ = submit(&mut xrpl, tx.blob());
+    }
+    xrpl.close();
+    // Master key is still enabled: the escrow is NOT broken.
+    let after = seen(&mut xrpl, master.account()).unwrap();
+    assert!(!after.settings.master_disabled());
+    assert!(matches!(
+        setup_step(&rules, &master, Some(&after), FEE_BASE),
+        SetupStep::Submit(_)
+    ));
+    // Once the issuer is created again, setup finishes cleanly.
+    xrpl.fund(IssuedAsset::DSUSD.issuer);
+    xrpl.close();
+    assert_eq!(set_up(&mut xrpl, &rules, &master), 2);
+    let done = seen(&mut xrpl, master.account()).unwrap();
+    check_escrow(&rules, &done.settings, &done.objects).unwrap();
 }
