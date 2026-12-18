@@ -475,6 +475,10 @@ pub struct HubAccount {
     /// last said, and the height they said it as of; the rules' until any
     /// did (spec/decisions/hub-protocol-version.md). Kept with the books.
     pub(super) version: (u16, u64),
+    /// Whether a quorum checked the hub's escrow, as f + 1 validators last
+    /// said (from version 3 on), and the height they said it as of. Runtime-only:
+    /// a restarted account waits for progress before depositing anyway.
+    escrow_checked: Option<(u64, bool)>,
     /// The last freeze the account learnt ended: its stamp, and the stamp
     /// of the block the account learnt the thaw at, no earlier than the
     /// thaw's. A reduction applied before it and read only after the thaw
@@ -605,6 +609,7 @@ impl HubAccount {
             disbursal_set: false,
             issuer: None,
             version: (founded, 0),
+            escrow_checked: None,
             thawed: None,
             view: None,
             waiting_view: None,
@@ -749,6 +754,15 @@ impl HubAccount {
     #[must_use]
     pub fn escrow_held(&self) -> bool {
         self.issuer.is_some_and(|issuer| issuer.held)
+    }
+
+    /// Whether a quorum checked the hub's escrow, as f + 1 validators last
+    /// said (from version 3 on; true for earlier versions that do not state
+    /// it). While false, the hub credits no deposits and members send none
+    /// (spec/designs/settlement-hubs.md#6-deposits-and-withdrawals).
+    #[must_use]
+    pub fn escrow_checked(&self) -> bool {
+        self.escrow_checked.is_none_or(|(_, checked)| checked)
     }
 
     /// While the hub is frozen, the last expiry a claim on it may carry:
@@ -1397,7 +1411,8 @@ impl HubAccount {
             if let Statement::Account { height, .. }
             | Statement::Holds { height, .. }
             | Statement::Trimmed { height, .. }
-            | Statement::Issuer { height, .. } = signed.statement
+            | Statement::Issuer { height, .. }
+            | Statement::Escrow { height, .. } = signed.statement
                 && signed.validator.get() == endpoint
             {
                 self.names_tip(endpoint, height);
@@ -1560,8 +1575,24 @@ impl HubAccount {
             Statement::Protocol {
                 height, version, ..
             } => self.protocol_agreed(height, version),
+            Statement::Escrow {
+                height, checked, ..
+            } => self.escrow_agreed(height, checked),
             _ => {}
         }
+    }
+
+    /// Whether a quorum checked the hub's escrow after the block at `height`,
+    /// as f + 1 validators agree: one of them is honest. Only the newest
+    /// counts.
+    fn escrow_agreed(&mut self, height: u64, checked: bool) {
+        if self
+            .escrow_checked
+            .is_some_and(|(known, _)| known >= height)
+        {
+            return;
+        }
+        self.escrow_checked = Some((height, checked));
     }
 
     /// A version of the hub's protocol f + 1 validators agree the hub runs

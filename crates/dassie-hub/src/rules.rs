@@ -124,10 +124,17 @@ pub const BATCHES_VERSION: u16 = 3;
 /// validators wait, which every validator must do alike.
 pub const IDLE_VERSION: u16 = 3;
 
+/// The first version in which validators state whether a quorum checked the
+/// hub's escrow (`Statement::Escrow`), with answers to `Account` and `Since`,
+/// so members do not deposit into an unchecked escrow after a testnet reset
+/// (spec/designs/settlement-hubs.md#6-deposits-and-withdrawals).
+pub const ESCROW_STATEMENT_VERSION: u16 = 3;
+
 const _: () = assert!(
     RELEASES_VERSION <= BATCHES_VERSION
         && BATCHES_VERSION <= HUB_VERSION
         && IDLE_VERSION <= HUB_VERSION
+        && ESCROW_STATEMENT_VERSION <= HUB_VERSION
 );
 
 /// A hub, named by the digest of its rules.

@@ -204,6 +204,10 @@ pub struct HubStatus {
     /// Whether the issuer holds the escrow: frozen, or charging a transfer
     /// fee.
     pub escrow_held: bool,
+    /// Whether f + 1 validators report that a quorum has not checked the
+    /// hub's escrow (such as after a testnet reset): meanwhile the hub
+    /// credits no deposits and the node sends none.
+    pub escrow_unchecked: bool,
     /// Whether the hub stalled, is shutting down or ended, as the node's
     /// account in it judges (spec/areas/hubs.md#a-hub-that-failed): it
     /// takes nothing more, and the node moves nothing into or out of it.
@@ -1000,6 +1004,12 @@ impl Core {
             Some(account) if account.frozen().is_some() => {
                 return Some("the hub is frozen: nothing moves into it until its issuer lets go");
             }
+            Some(account) if !account.escrow_checked() => {
+                return Some(
+                    "the hub's escrow is not checked yet: nothing moves into it until its sponsor \
+                     sets it up",
+                );
+            }
             Some(_) => {}
         }
         if !self.takes_deposits(scheme) {
@@ -1013,10 +1023,10 @@ impl Core {
 
     /// Whether the hub of `scheme` takes a deposit, the node's own, the
     /// owner's, or one for the owner's payments: one that has not shut
-    /// down, stalled or ended, and made progress lately
-    /// ([`DEPOSITS_NEED_PROGRESS_MS`]). A deposit into a hub that stopped
-    /// is never credited, and its payout set, of the last final block,
-    /// never pays it back. A hub the account only started to hear, as
+    /// down, stalled or ended, whose escrow a quorum checked, and that made
+    /// progress lately ([`DEPOSITS_NEED_PROGRESS_MS`]). A deposit into a hub
+    /// that stopped is never credited, and its payout set, of the last final
+    /// block, never pays it back. A hub the account only started to hear, as
     /// after a restart, has not made progress yet: one that stopped, which
     /// a restart judges again only after its stall, takes nothing
     /// meanwhile.
@@ -1024,9 +1034,9 @@ impl Core {
         self.schemes
             .get(&scheme)
             .is_some_and(|active| active.scheme.can_receive())
-            && self
-                .hub_account(scheme)
-                .is_some_and(|account| account.progressing(DEPOSITS_NEED_PROGRESS_MS))
+            && self.hub_account(scheme).is_some_and(|account| {
+                account.escrow_checked() && account.progressing(DEPOSITS_NEED_PROGRESS_MS)
+            })
     }
 
     /// What became of the payment of the move of the hub of `scheme` on
@@ -1669,6 +1679,7 @@ impl Core {
             validators: account.answering(),
             frozen_since_ms: account.frozen(),
             escrow_held: account.escrow_held(),
+            escrow_unchecked: !account.escrow_checked(),
             stopped: self
                 .schemes
                 .get(&scheme)

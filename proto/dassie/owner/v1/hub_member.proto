@@ -164,6 +164,10 @@ message HubStatus {
   // (GetHubPayout): the hub ended for good, and the owner may leave it
   // (LeaveHub).
   bool ended = 27;
+  // Whether f + 1 validators report that a quorum has not checked the hub's
+  // escrow (for example after a testnet reset): meanwhile the hub credits no
+  // deposits and the node sends none.
+  bool escrow_unchecked = 28;
 }
 
 // What the node can have on hold toward its peers over a hub, against one

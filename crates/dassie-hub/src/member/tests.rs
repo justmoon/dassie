@@ -1789,6 +1789,30 @@ fn a_freeze_is_read_from_what_f_plus_one_sign() {
     assert_eq!(account.status(), LedgerStatus::Synced);
     account.check_invariants();
 
+    // Escrow checked state: f + 1 validators stating `checked: false` marks
+    // the escrow unchecked; an older statement is ignored; a newer `checked:
+    // true` clears it.
+    let escrow_says = |account: &mut HubAccount, who: core::ops::Range<usize>, height, checked| {
+        let statement = Statement::Escrow {
+            height,
+            timestamp: 1_000 + height,
+            checked,
+        };
+        for v in who {
+            from(account, v, &hub.says(v, core::slice::from_ref(&statement)));
+        }
+    };
+    assert!(account.escrow_checked(), "checked by default");
+    escrow_says(&mut account, 0..1, 9, false);
+    assert!(account.escrow_checked(), "one alone may lie");
+    escrow_says(&mut account, 1..2, 9, false);
+    assert!(!account.escrow_checked(), "f + 1 report unchecked");
+    escrow_says(&mut account, 0..2, 8, true);
+    assert!(!account.escrow_checked(), "an older state says nothing");
+    escrow_says(&mut account, 2..4, 10, true);
+    assert!(account.escrow_checked(), "checked again");
+    account.check_invariants();
+
     // The window is the ledger's.
     let mut token = crate::ledger::tests::Hub::with(|rules| {
         rules.terms = crate::rules::tests::token_terms(rules.terms.clone());

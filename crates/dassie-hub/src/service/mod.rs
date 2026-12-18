@@ -79,17 +79,26 @@ pub const ISSUER_STATEMENT_BYTES: usize = 1 + 8 + 8 + (1 + 8) + 1;
 /// timestamp and version.
 pub const PROTOCOL_STATEMENT_BYTES: usize = 1 + 8 + 8 + 2;
 
+/// The encoded size of [`Statement::Escrow`]: its tag, height, timestamp
+/// and whether a quorum checked the escrow.
+pub const ESCROW_STATEMENT_BYTES: usize = 1 + 8 + 8 + 1;
+
 /// How many statements end every answer to `Since` that is not
 /// `Trimmed`, at most: a token hub's issuer's hold, the version of a hub
-/// past version 1, and the final block it covers.
-pub const SINCE_TAIL: usize = 3;
+/// past version 1, whether a quorum checked the escrow from version 3 on,
+/// and the final block it covers.
+pub const SINCE_TAIL: usize = 4;
 
-/// Room for what ends an answer to `Since`: the issuer's hold, the version
-/// and the final block.
-const SINCE_TAIL_BYTES: usize = 64;
+/// Room for what ends an answer to `Since`: the issuer's hold, the version,
+/// whether the escrow is checked, and the final block.
+const SINCE_TAIL_BYTES: usize = 96;
 
 const _: () = assert!(
-    SINCE_TAIL_BYTES >= FINAL_STATEMENT_BYTES + ISSUER_STATEMENT_BYTES + PROTOCOL_STATEMENT_BYTES
+    SINCE_TAIL_BYTES
+        >= FINAL_STATEMENT_BYTES
+            + ISSUER_STATEMENT_BYTES
+            + PROTOCOL_STATEMENT_BYTES
+            + ESCROW_STATEMENT_BYTES
 );
 
 /// The most bytes of statements an honest answer to `Since` carries, over
@@ -828,7 +837,11 @@ impl Validator {
                     .max(at.min(now.saturating_add(precision)));
                 return;
             }
-            Request::Account(key) => vec_of(Statement::account(&self.chain.ledger, key)),
+            Request::Account(key) => {
+                let mut statements = vec_of(Statement::account(&self.chain.ledger, key));
+                statements.extend(Statement::escrow(&self.chain.ledger));
+                statements
+            }
             // The account and its holds as of one block, for a member that
             // reads its state anew (spec/areas/hubs.md#the-members-side).
             Request::Holds(account) => {
@@ -875,6 +888,7 @@ impl Validator {
         let issuer: Vec<Statement> = Statement::issuer(ledger)
             .into_iter()
             .chain(Statement::protocol(ledger))
+            .chain(Statement::escrow(ledger))
             .collect();
         let tip = Statement::Final {
             height: ledger.height(),
@@ -1444,8 +1458,8 @@ mod tests {
         let messages = sent(&mut v, member);
         assert!(messages.len() > 1, "over several messages");
         let statements: Vec<Statement> = messages.into_iter().flatten().collect();
-        // The block whole, the version and the final block.
-        assert_eq!(statements.len(), long + 2);
+        // The block whole, the version, the escrow state and the final block.
+        assert_eq!(statements.len(), long + 3);
         assert!(matches!(
             statements.last(),
             Some(Statement::Final { height: 2, .. })
@@ -1739,12 +1753,16 @@ mod tests {
             }
         ));
         // A hub past version 1 states its version too
-        // (spec/decisions/hub-protocol-version.md).
+        // (spec/decisions/hub-protocol-version.md), and from version 3 on
+        // whether a quorum checked its escrow.
         let version = Statement::protocol(&v.chain.ledger).unwrap();
         assert_eq!(version.encoded_len(), PROTOCOL_STATEMENT_BYTES);
+        let escrow = Statement::escrow(&v.chain.ledger).unwrap();
+        assert_eq!(escrow.encoded_len(), ESCROW_STATEMENT_BYTES);
         let tail = [
             held.clone(),
             version.clone(),
+            escrow.clone(),
             Statement::Final {
                 height: v.chain.ledger.height(),
                 timestamp: v.chain.ledger.timestamp(),
@@ -1753,7 +1771,10 @@ mod tests {
         assert_eq!(tail.len(), SINCE_TAIL);
         assert_eq!(
             tail.iter().map(Encode::encoded_len).sum::<usize>(),
-            FINAL_STATEMENT_BYTES + ISSUER_STATEMENT_BYTES + PROTOCOL_STATEMENT_BYTES
+            FINAL_STATEMENT_BYTES
+                + ISSUER_STATEMENT_BYTES
+                + PROTOCOL_STATEMENT_BYTES
+                + ESCROW_STATEMENT_BYTES
         );
         // Short: what touched the account, then the tail.
         v.history.push_back(block_of(2, 1));
@@ -1767,21 +1788,32 @@ mod tests {
         assert_eq!(long.len(), 1 + SINCE_TAIL);
         assert_eq!(long[1], held);
         assert_eq!(long[2], version);
-        assert!(matches!(long[3], Statement::Final { height: 2, .. }));
-        // Trimmed: the member reads its state anew, and the freeze and the
-        // version with it.
+        assert_eq!(long[3], escrow);
+        assert!(matches!(long[4], Statement::Final { height: 2, .. }));
+        // Trimmed: the member reads its state anew, and the freeze, version
+        // and escrow state with it.
         v.complete_from = 2;
         let trimmed = v.since(AccountNumber(6), 1);
         assert_eq!(trimmed[0], held);
         assert_eq!(trimmed[1], version);
-        assert!(matches!(trimmed[2], Statement::Trimmed { below: 2, .. }));
-        // A hub of version 1 states none, so a member of a release from
-        // before version 2 is never sent one.
+        assert_eq!(trimmed[2], escrow);
+        assert!(matches!(trimmed[3], Statement::Trimmed { below: 2, .. }));
+    }
+
+    #[test]
+    fn older_versions_omit_newer_tail_statements() {
+        let mut v = validator();
+        v.chain.ledger.version = 2;
+        assert!(
+            !v.since(AccountNumber(6), 1)
+                .iter()
+                .any(|s| matches!(s, Statement::Escrow { .. }))
+        );
         v.chain.ledger.version = 1;
         assert!(
             !v.since(AccountNumber(6), 1)
                 .iter()
-                .any(|s| matches!(s, Statement::Protocol { .. }))
+                .any(|s| matches!(s, Statement::Protocol { .. } | Statement::Escrow { .. }))
         );
     }
 
