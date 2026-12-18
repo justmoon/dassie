@@ -103,26 +103,11 @@ async fn lookup_permit(node: &Node) -> Result<tokio::sync::SemaphorePermit<'_>, 
     }
 }
 
-/// Text from another wallet, as the owner reads it: without control or
-/// direction-changing characters, which could make it read as something
-/// else beside the payment pointer.
-fn plain(text: &str) -> String {
-    text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-                )
-        })
-        .collect()
-}
-
 /// What another wallet's failure means to the owner.
 fn client_error(error: &ClientError) -> RpcError {
     match error {
         ClientError::Unreachable(_) => RpcError::unavailable(error),
-        ClientError::Invalid(_) | ClientError::Refused(_) | ClientError::UnknownName => {
+        ClientError::Invalid(_) | ClientError::Refused(..) | ClientError::UnknownName => {
             RpcError::invalid(error)
         }
         ClientError::Unavailable => RpcError::precondition(error),
@@ -168,7 +153,12 @@ impl Found {
                     .as_ref()
                     .and_then(|metadata| metadata.get("description"))
                     .and_then(|description| description.as_str())
-                    .map(|description| plain(description).chars().take(MAX_NOTE_CHARS).collect())
+                    .map(|description| {
+                        client::plain(description)
+                            .chars()
+                            .take(MAX_NOTE_CHARS)
+                            .collect()
+                    })
                     .unwrap_or_default(),
             }
         });
@@ -253,7 +243,7 @@ async fn wallet(node: &Node, urls: &Urls, url: &str) -> Result<Wallet, RpcError>
         .map_err(|error| client_error(&error))?;
     Ok(Wallet {
         url: remote.id.clone(),
-        public_name: remote.public_name.as_deref().map(plain),
+        public_name: remote.public_name.as_deref().map(client::plain),
         asset_code: remote.asset_code.clone(),
         asset_scale: remote.asset_scale,
         own: None,

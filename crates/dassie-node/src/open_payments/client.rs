@@ -35,6 +35,7 @@ use dassie_payments::resources::{
 use dassie_payments::uri::Uri;
 use dassie_payments::{httpsig, pointer, time};
 use dassie_peer::names::Name;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{DEFAULT_FRONT_DOOR_DOMAIN, Urls};
@@ -51,6 +52,9 @@ const MAX_CACHED_TOKENS: usize = 64;
 const TOKEN_MARGIN_MS: u64 = 30_000;
 /// The longest a cached token is kept, whatever its server says.
 const MAX_TOKEN_LIFETIME_MS: u64 = 60 * 60 * 1_000;
+/// The most characters of another wallet's reason for a refusal that are
+/// passed on.
+const MAX_REFUSAL_CHARS: usize = 256;
 /// The longest public name of another wallet shown.
 const MAX_PUBLIC_NAME_BYTES: usize = 256;
 
@@ -61,8 +65,9 @@ pub enum ClientError {
     Unreachable(String),
     /// The other server answered, but not as the specs say.
     Invalid(String),
-    /// The other server refused, with this status.
-    Refused(u16),
+    /// The other server refused, with this status, and the reason its
+    /// answer gave in the specs' error form, if any.
+    Refused(u16, Option<String>),
     /// The URL is at the default front door, under a name no node holds
     /// in this node's view, or none that a node has there.
     UnknownName,
@@ -75,7 +80,10 @@ impl std::fmt::Display for ClientError {
         match self {
             Self::Unreachable(error) => write!(f, "the other wallet cannot be reached: {error}"),
             Self::Invalid(what) => write!(f, "the other wallet answered unexpectedly: {what}"),
-            Self::Refused(status) => write!(f, "the other wallet refused, with {status}"),
+            Self::Refused(status, None) => write!(f, "the other wallet refused, with {status}"),
+            Self::Refused(status, Some(reason)) => {
+                write!(f, "the other wallet refused, with {status} {reason}")
+            }
             Self::UnknownName => f.write_str("no node is known to answer at that name"),
             Self::Unavailable => f.write_str("the node cannot act as a client yet"),
         }
@@ -328,9 +336,71 @@ fn parse<T: serde::de::DeserializeOwned>(
     status: u16,
 ) -> Result<T, ClientError> {
     if response.status != status {
-        return Err(ClientError::Refused(response.status));
+        return Err(ClientError::Refused(
+            response.status,
+            refusal_reason(&response.body),
+        ));
     }
     serde_json::from_slice(&response.body).map_err(|error| ClientError::Invalid(error.to_string()))
+}
+
+/// The reason another wallet's refusal gives, in the specs' error form: an
+/// `error` with a `code` and a `description`, or a code alone, as GNAP may
+/// answer. It is text from another wallet, so it is passed on as the
+/// owner's Send shows such text ([`plain`]), and bounded. None for any other
+/// body.
+fn refusal_reason(body: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Answer {
+        error: Reason,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Reason {
+        Detail {
+            code: Option<String>,
+            description: Option<String>,
+        },
+        Code(String),
+    }
+    let reason = match serde_json::from_slice::<Answer>(body).ok()?.error {
+        Reason::Detail {
+            code: Some(code),
+            description: Some(description),
+        } => format!("{code}: {description}"),
+        Reason::Detail {
+            code: Some(text),
+            description: None,
+        }
+        | Reason::Detail {
+            code: None,
+            description: Some(text),
+        }
+        | Reason::Code(text) => text,
+        Reason::Detail {
+            code: None,
+            description: None,
+        } => return None,
+    };
+    let reason: String = plain(&reason).chars().take(MAX_REFUSAL_CHARS).collect();
+    let reason = reason.trim();
+    (!reason.is_empty()).then(|| reason.to_string())
+}
+
+/// Text from another wallet, as the owner reads it: without control or
+/// direction-changing characters, which could make it read as something
+/// else beside what the node writes itself.
+#[must_use]
+pub fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
 }
 
 /// Reads a wallet address.
@@ -635,6 +705,65 @@ mod tests {
     use dassie_payments::uri::MAX_URI_BYTES;
 
     use super::*;
+
+    /// An answer of another wallet with `status` and `body`.
+    fn refusal(status: u16, body: &str) -> WebResponse {
+        WebResponse {
+            status,
+            media_type: Some("application/json".into()),
+            signature_fields: Vec::new(),
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    // A refusal says why when the other wallet's answer does, in the
+    // specs' error form, as text the owner can read safely
+    // (spec/areas/payments.md#the-node-as-a-client).
+    #[test]
+    fn a_refusal_says_why_when_the_other_wallet_does() {
+        let refused = |status, body| parse::<Value>(&refusal(status, body), 200).unwrap_err();
+        let keys = refused(
+            401,
+            r#"{"error":{"code":"invalid_client","description":"the client's keys: its key set answered 503"}}"#,
+        );
+        assert_eq!(
+            keys.to_string(),
+            "the other wallet refused, with 401 invalid_client: the client's keys: its key set answered 503"
+        );
+        assert_eq!(
+            refused(400, r#"{"error":"invalid_request"}"#).to_string(),
+            "the other wallet refused, with 400 invalid_request"
+        );
+        // Control and direction-changing characters go, and a long reason
+        // is cut at the bound.
+        let hostile = refused(403, "{\"error\":{\"description\":\"a\\u202eb\\nc\"}}");
+        assert_eq!(
+            hostile.to_string(),
+            "the other wallet refused, with 403 abc"
+        );
+        let long = format!(
+            r#"{{"error":{{"code":"x","description":"{}"}}}}"#,
+            "y".repeat(1_000)
+        );
+        let ClientError::Refused(_, Some(reason)) = refused(400, &long) else {
+            panic!("a reason");
+        };
+        assert_eq!(reason.chars().count(), MAX_REFUSAL_CHARS);
+        // An answer that says nothing in that form keeps the status alone.
+        for body in [
+            "",
+            "not json",
+            r#"{"error":{}}"#,
+            r#"{"other":1}"#,
+            r#"{"error":{"code":" "}}"#,
+        ] {
+            assert_eq!(
+                refused(500, body),
+                ClientError::Refused(500, None),
+                "{body}"
+            );
+        }
+    }
 
     /// A node's signed answer to a GET of `target` with `nonce`, as the
     /// node signs it under the name it answers to.
