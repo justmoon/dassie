@@ -722,7 +722,7 @@ async fn the_front_door_serves_only_its_names_and_open_payments() {
         );
         assert_eq!(
             reply.header("content-security-policy"),
-            Some(front_door::consent::CONTENT_SECURITY_POLICY)
+            Some(front_door::consent::policy(&host).as_str())
         );
         assert!(reply.text().contains("Approve this in your Dassie app"));
         assert!(reply.header("signature").is_none());
