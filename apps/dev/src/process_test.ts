@@ -41,19 +41,23 @@ test("a process that ignores SIGTERM is killed", async () => {
 
 test("a process that waits after SIGTERM is stopped by a second", async () => {
   // As a node draining packets in flight: the first SIGTERM only starts
-  // its wait, the second ends it, cleanly.
+  // its wait, the second ends it, cleanly. The shell runs a trap only once
+  // the command in front of it ends, and two SIGTERMs still pending merge
+  // into one, which would leave it counting one and killed. So it waits
+  // in `wait`, which a trapped signal interrupts at once, rather than in
+  // `sleep`, and `stop` gives each SIGTERM time on a loaded machine.
   const { promise: ready, resolve } = Promise.withResolvers<void>();
   const child = new ChildProcess("draining", "sh", {
     args: [
       "-c",
       "n=0; trap 'n=$((n + 1)); [ $n -ge 2 ] && exit 0' TERM; echo ready; " +
-      "while :; do sleep 0.05; done",
+      "while :; do sleep 0.05 & wait $!; done",
     ],
     onLine: (_, line) => {
       if (line === "ready") resolve();
     },
   });
   await ready;
-  const { code } = await child.stop(200);
+  const { code } = await child.stop(1_000);
   assertEquals(code, 0);
 });
