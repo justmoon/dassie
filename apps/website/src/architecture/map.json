@@ -1867,6 +1867,15 @@
   ],
   "releases": [
     {
+      "version": "0.4.6",
+      "date": "2026-12-24",
+      "changes": [
+        "After a reset of the XRP Ledger testnet, a settlement hub's sponsor now sets the hub's escrow up again automatically from the same derived key, waiting for a token issuer to exist and confirming every prerequisite before disabling the master key. Members of a version 3 hub stop depositing while the escrow is unchecked, and `dassie hub status` says so.",
+        "Hub protocol version 3 makes blocks only when work or a heartbeat asks for one, and batches validator messages. Nodes drain packets in flight before stopping, offer hybrid post-quantum TLS (`X25519MLKEM768`) first, and take exchange rates from open central-bank sources and mainnet's XRP/RLUSD pool.",
+        "Crossed peering requests are both taken over every method both nodes share, hold reductions and releases book back cleanly on the hub, and dependencies are updated for recent security advisories."
+      ]
+    },
+    {
       "version": "0.4.5",
       "date": "2026-10-30",
       "changes": [
