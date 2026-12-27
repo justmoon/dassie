@@ -1,0 +1,446 @@
+# Declarative vbuild CAS target manifest for justmoon/dassie.
+#
+# All 22 Rust workspace crates are auto-loaded from Cargo.toml +
+# nix/vbuild/cargo-extras.json (`crate-<name>-{clippy,clippy-tests,test}`).
+# This manifest adds workspace-wide Rust lints/policy checks, WASM module builds,
+# web app builds, E2E binaries, and TypeScript checks/tests/E2E.
+
+[[target]]
+name = "cargo-fmt"
+nxv_attr = "checks.x86_64-linux.cargo-fmt"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "rust"
+watch_prefixes = ["crates/"]
+watch_files = ["Cargo.toml", "rust-toolchain.toml"]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+cd /work/src
+cargo fmt --all -- --check
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "cargo-deny"
+nxv_attr = "checks.x86_64-linux.cargo-deny"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "rust"
+cas_lockfiles = [
+  { kind = "cargo-lock", path = "Cargo.lock" },
+]
+watch_prefixes = ["crates/"]
+watch_files = ["Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.toml"]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/cargo-home
+mkdir -p /work/tmp/cargo-home
+printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
+export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home
+cd /work/src
+cargo deny --offline check licenses sources bans
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "doc-examples"
+nxv_attr = "checks.x86_64-linux.doc-examples"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "rust"
+watch_prefixes = ["crates/"]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+cd /work/src
+find crates -name '*.rs' | sort | xargs awk '
+  FNR == 1 { open = 0 }
+  /^[[:space:]]*\/\/[\/!][[:space:]]*```/ {
+    if (open) { open = 0; next }
+    open = 1
+    tag = $0
+    sub(/.*```[[:space:]]*/, "", tag)
+    sub(/[[:space:]]+$/, "", tag)
+    n = split(tag, words, ",")
+    test = tag == ""
+    ignored = 0
+    for (i = 1; i <= n; i++) {
+      if (words[i] ~ /^(rust|no_run|should_panic|compile_fail|edition[0-9]+)$/) test = 1
+      if (words[i] == "ignore") ignored = 1
+    }
+    if (test && !ignored) {
+      printf "%s:%d: a doc test, which CI never runs: test it in the crate\x27s tests, and mark the example `ignore`\n", FILENAME, FNR
+      found = 1
+    }
+  }
+  END { exit found }
+'
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "compile-time-paths"
+nxv_attr = "checks.x86_64-linux.compile-time-paths"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "rust"
+watch_prefixes = ["crates/"]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+cd /work/src
+if grep -rnE 'env!\("CARGO_(MANIFEST_DIR|TARGET_TMPDIR|BIN_EXE_)' crates; then
+  echo 'a test compiles in a path; read it when the test runs: std::env::var("CARGO_MANIFEST_DIR") (or CARGO_BIN_EXE_<name>), or tempfile for scratch space' >&2
+  exit 1
+fi
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "wasm-modules"
+nxv_attr = "checks.x86_64-linux.wasm-modules"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "wasm"
+cas_lockfiles = [
+  { kind = "cargo-lock", path = "Cargo.lock", members = ["dassie-wasm"] },
+]
+watch_prefixes = [
+  "crates/dassie-base64url/",
+  "crates/dassie-identity/",
+  "crates/dassie-ilp/",
+  "crates/dassie-kit/",
+  "crates/dassie-oer/",
+  "crates/dassie-stream/",
+  "crates/dassie-wasm/",
+]
+watch_files = [
+  ".cargo/config.toml",
+  "Cargo.lock",
+  "Cargo.toml",
+  "clippy.toml",
+  "rust-toolchain.toml",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/ws /work/tmp/cargo-home /work/tmp/target /work/out/web
+mkdir -p /work/tmp/ws/crates /work/tmp/ws/.cargo /work/tmp/cargo-home /work/out/web
+printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
+cp /work/src/.cargo/config.toml /work/tmp/ws/.cargo/config.toml
+cp /work/src/clippy.toml /work/tmp/ws/clippy.toml
+cp /work/src/Cargo.lock /work/tmp/ws/Cargo.lock
+node -e '
+  const fs = require("fs");
+  const crates = [
+    "crates/dassie-base64url",
+    "crates/dassie-identity",
+    "crates/dassie-ilp",
+    "crates/dassie-kit",
+    "crates/dassie-oer",
+    "crates/dassie-stream",
+    "crates/dassie-wasm",
+  ];
+  const raw = fs.readFileSync("/work/src/Cargo.toml", "utf8");
+  const replaced = raw.replace(/^members = \[[\s\S]*?^\]/m, "members = [\n" + crates.map(c => `  "${c}",`).join("\n") + "\n]");
+  fs.writeFileSync("/work/tmp/ws/Cargo.toml", replaced);
+'
+for c in dassie-base64url dassie-identity dassie-ilp dassie-kit dassie-oer dassie-stream dassie-wasm; do
+  ln -s "/work/src/crates/$c" "/work/tmp/ws/crates/$c"
+done
+cd /work/tmp/ws
+export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home CARGO_TARGET_DIR=/work/tmp/target
+export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always
+cargo clippy --locked --offline -p dassie-wasm --target wasm32-unknown-unknown --profile wasm --features identity,stream -- -D warnings
+for feature in identity stream; do
+  cargo rustc --locked --offline -p dassie-wasm --lib --crate-type cdylib \
+    --target wasm32-unknown-unknown --profile wasm --features "$feature"
+  wasm-bindgen --target web --out-dir /work/out/web --out-name "dassie_$feature" \
+    /work/tmp/target/wasm32-unknown-unknown/wasm/dassie_wasm.wasm
+done
+''']
+outputs = ["web"]
+
+[[target]]
+name = "wallet-dist"
+kind = "whole-tree-check"
+role = "internal"
+toolchain = "node"
+deps = ["wasm-modules"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml", members = [".", "apps/wallet", "packages/rpc", "packages/ui", "packages/wasm"] },
+]
+watch_prefixes = [
+  "apps/wallet/",
+  "packages/rpc/",
+  "packages/ui/",
+  "packages/wasm/",
+]
+watch_files = [
+  "nix/vbuild/pnpm-node-modules-cas.mjs",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/ws /work/out/dist
+mkdir -p /work/tmp/ws/apps /work/tmp/ws/packages
+for f in package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json; do
+  cp "/work/src/$f" "/work/tmp/ws/$f"
+done
+cp -r --no-preserve=mode /work/src/apps/wallet /work/tmp/ws/apps/wallet
+for pkg in rpc ui wasm; do
+  cp -r --no-preserve=mode "/work/src/packages/$pkg" "/work/tmp/ws/packages/$pkg"
+done
+mkdir -p /work/tmp/ws/packages/wasm/gen
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member . --member apps/wallet --member packages/rpc --member packages/ui --member packages/wasm
+export HOME=/work/tmp TMPDIR=/work/tmp NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
+(cd /work/tmp/ws/apps/wallet && node --run build)
+cp -r /work/tmp/ws/apps/wallet/dist /work/out/dist
+''']
+outputs = ["dist"]
+
+[[target]]
+name = "website-dist"
+kind = "whole-tree-check"
+role = "internal"
+toolchain = "node"
+deps = ["wasm-modules"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml", members = [".", "apps/website", "packages/rpc", "packages/ui", "packages/wasm"] },
+]
+watch_prefixes = [
+  "apps/website/",
+  "packages/rpc/",
+  "packages/ui/",
+  "packages/wasm/",
+]
+watch_files = [
+  "nix/vbuild/pnpm-node-modules-cas.mjs",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "resources/minisign.pub",
+  "tsconfig.base.json",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/ws /work/out/dist
+mkdir -p /work/tmp/ws/apps /work/tmp/ws/packages /work/tmp/ws/resources
+for f in package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json; do
+  cp "/work/src/$f" "/work/tmp/ws/$f"
+done
+cp /work/src/resources/minisign.pub /work/tmp/ws/resources/minisign.pub
+cp -r --no-preserve=mode /work/src/apps/website /work/tmp/ws/apps/website
+for pkg in rpc ui wasm; do
+  cp -r --no-preserve=mode "/work/src/packages/$pkg" "/work/tmp/ws/packages/$pkg"
+done
+mkdir -p /work/tmp/ws/packages/wasm/gen
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member . --member apps/website --member packages/rpc --member packages/ui --member packages/wasm
+export HOME=/work/tmp TMPDIR=/work/tmp NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
+(cd /work/tmp/ws/apps/website && node --run build)
+cp -r /work/tmp/ws/apps/website/dist /work/out/dist
+''']
+outputs = ["dist"]
+
+[[target]]
+name = "e2e-binaries"
+kind = "whole-tree-check"
+role = "internal"
+toolchain = "rust"
+deps = ["wallet-dist"]
+cas_lockfiles = [
+  { kind = "cargo-lock", path = "Cargo.lock" },
+]
+watch_prefixes = [
+  "crates/",
+  "proto/",
+  "resources/",
+  "testdata/",
+]
+watch_files = [
+  ".cargo/config.toml",
+  "Cargo.lock",
+  "Cargo.toml",
+  "clippy.toml",
+  "rust-toolchain.toml",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/cargo-home /work/tmp/target /work/out/examples
+mkdir -p /work/tmp/cargo-home /work/out/examples
+printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
+export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home CARGO_TARGET_DIR=/work/tmp/target
+export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always
+export DASSIE_WALLET_DIST=/work/src/_deps/wallet-dist/dist
+cd /work/src
+cargo build --locked --offline --profile e2e -p dassie-cli
+cargo build --locked --offline --profile e2e -p dassie-release --features tool
+cargo build --locked --offline --profile e2e -p dassie-node --features testing --example fake_ledger --example tls_interop
+cargo build --locked --offline --profile e2e -p dassie-stream --example interop_peer
+cp /work/tmp/target/e2e/dassie /work/out/dassie
+cp /work/tmp/target/e2e/dassie-release /work/out/dassie-release
+cp /work/tmp/target/e2e/examples/fake_ledger /work/out/examples/fake_ledger
+cp /work/tmp/target/e2e/examples/tls_interop /work/out/examples/tls_interop
+cp /work/tmp/target/e2e/examples/interop_peer /work/out/examples/interop_peer
+''']
+outputs = [
+  "dassie",
+  "dassie-release",
+  "examples/fake_ledger",
+  "examples/tls_interop",
+  "examples/interop_peer",
+]
+
+[[target]]
+name = "ts-check"
+nxv_attr = "checks.x86_64-linux.ts-check"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "node"
+deps = ["wasm-modules"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml" },
+]
+whole_tree = true
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+[ -f "$TC/share/vbuild/dprint.json" ] || { echo "missing $TC/share/vbuild/dprint.json" >&2; exit 1; }
+rm -rf /work/tmp/ws
+mkdir -p /work/tmp/ws
+cp -r --no-preserve=mode /work/src/. /work/tmp/ws/
+rm -rf /work/tmp/ws/_deps
+mkdir -p /work/tmp/ws/packages/wasm/gen
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
+cp "$TC/share/vbuild/dprint.json" /work/tmp/ws/dprint.json
+export HOME=/work/tmp TMPDIR=/work/tmp CI=true
+export DPRINT_CACHE_DIR="$TC/share/vbuild/dprint-cache"
+export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+cd /work/tmp/ws
+dprint check
+oxlint
+node --run typecheck
+node --run lint:proto
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "ts-test"
+nxv_attr = "checks.x86_64-linux.ts-test"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "node"
+deps = ["wasm-modules", "wallet-dist", "website-dist", "e2e-binaries"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml" },
+  { kind = "cargo-lock", path = "Cargo.lock" },
+]
+whole_tree = true
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/ws /work/tmp/cargo-home
+mkdir -p /work/tmp/ws /work/tmp/cargo-home
+printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
+cp -r --no-preserve=mode /work/src/. /work/tmp/ws/
+rm -rf /work/tmp/ws/_deps
+mkdir -p /work/tmp/ws/packages/wasm/gen /work/tmp/ws/apps/wallet/dist /work/tmp/ws/apps/website/dist /work/tmp/ws/target/e2e
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wallet/dist/
+cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
+cp -r --no-preserve=mode /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
+export HOME=/work/tmp TMPDIR=/work/tmp CI=true CARGO_HOME=/work/tmp/cargo-home
+export NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
+export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+cd /work/tmp/ws
+rm -f scripts/spec_test.ts
+node --run build:dashboard
+node --run test
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "spec"
+nxv_attr = "checks.x86_64-linux.spec"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "node"
+deps = ["wasm-modules"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml", members = ["."] },
+]
+whole_tree = true
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/ws
+mkdir -p /work/tmp/ws
+cp -r --no-preserve=mode /work/src/. /work/tmp/ws/
+rm -rf /work/tmp/ws/_deps
+mkdir -p /work/tmp/ws/packages/wasm/gen
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member .
+export HOME=/work/tmp TMPDIR=/work/tmp CI=true
+export NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
+cd /work/tmp/ws
+node --test scripts/spec_test.ts
+touch /work/out/ok
+''']
+outputs = ["ok"]
+
+[[target]]
+name = "ts-e2e"
+nxv_attr = "checks.x86_64-linux.ts-e2e"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "node"
+deps = ["wasm-modules", "wallet-dist", "website-dist", "e2e-binaries"]
+cas_lockfiles = [
+  { kind = "pnpm-lock", path = "pnpm-lock.yaml" },
+]
+whole_tree = true
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+rm -rf /work/tmp/ws
+mkdir -p /work/tmp/ws
+cp -r --no-preserve=mode /work/src/. /work/tmp/ws/
+rm -rf /work/tmp/ws/_deps
+mkdir -p /work/tmp/ws/packages/wasm/gen /work/tmp/ws/apps/wallet/dist /work/tmp/ws/apps/website/dist /work/tmp/ws/target/e2e
+cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
+cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wallet/dist/
+cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
+cp -r --no-preserve=mode /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
+  --lock /work/src/pnpm-lock.yaml \
+  --pkgs /work/pkgs/npm \
+  --ws /work/tmp/ws \
+  --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
+export HOME=/work/tmp TMPDIR=/work/tmp CI=true
+export NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
+export CHROME_BIN="$(command -v chromium)"
+export FONTCONFIG_FILE="$TC/share/vbuild/fonts.conf"
+export DASSIE_INTEROP_PEER=/work/tmp/ws/target/e2e/examples/interop_peer
+export DASSIE_TLS_INTEROP=/work/tmp/ws/target/e2e/examples/tls_interop
+export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+cd /work/tmp/ws
+node --run test:e2e
+touch /work/out/ok
+''']
+outputs = ["ok"]
