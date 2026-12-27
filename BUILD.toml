@@ -125,7 +125,7 @@ mkdir -p /work/tmp/ws/crates /work/tmp/ws/.cargo /work/tmp/cargo-home /work/out/
 printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
 cp /work/src/.cargo/config.toml /work/tmp/ws/.cargo/config.toml
 cp /work/src/clippy.toml /work/tmp/ws/clippy.toml
-cp /work/src/Cargo.lock /work/tmp/ws/Cargo.lock
+cp --no-preserve=mode /work/src/Cargo.lock /work/tmp/ws/Cargo.lock
 node -e '
   const fs = require("fs");
   const crates = [
