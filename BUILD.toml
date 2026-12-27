@@ -138,7 +138,9 @@ node -e '
     "crates/dassie-wasm",
   ];
   const raw = fs.readFileSync("/work/src/Cargo.toml", "utf8");
-  const replaced = raw.replace(/^members = \[[\s\S]*?^\]/m, "members = [\n" + crates.map(c => `  "${c}",`).join("\n") + "\n]");
+  const replaced = raw
+    .replace(/^default-members = \[[\s\S]*?^\]\n?/m, "")
+    .replace(/^members = \[[\s\S]*?^\]/m, "members = [\n" + crates.map(c => `  "${c}",`).join("\n") + "\n]");
   fs.writeFileSync("/work/tmp/ws/Cargo.toml", replaced);
 '
 for c in dassie-base64url dassie-identity dassie-ilp dassie-kit dassie-oer dassie-stream dassie-wasm; do
@@ -147,9 +149,9 @@ done
 cd /work/tmp/ws
 export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home CARGO_TARGET_DIR=/work/tmp/target
 export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always
-cargo clippy --locked --offline -p dassie-wasm --target wasm32-unknown-unknown --profile wasm --features identity,stream -- -D warnings
+cargo clippy --offline -p dassie-wasm --target wasm32-unknown-unknown --profile wasm --features identity,stream -- -D warnings
 for feature in identity stream; do
-  cargo rustc --locked --offline -p dassie-wasm --lib --crate-type cdylib \
+  cargo rustc --offline -p dassie-wasm --lib --crate-type cdylib \
     --target wasm32-unknown-unknown --profile wasm --features "$feature"
   wasm-bindgen --target web --out-dir /work/out/web --out-name "dassie_$feature" \
     /work/tmp/target/wasm32-unknown-unknown/wasm/dassie_wasm.wasm
