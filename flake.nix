@@ -330,6 +330,12 @@
           );
         in
         {
+          vbuildToolchains = import ./nix/toolchains {
+            inherit pkgs;
+            rustToolchain = toolchain;
+            wasmBindgen = wasm-bindgen;
+          };
+
           packages = {
             inherit wasm-modules wasm-bindgen release-tool;
             # After a change to Cargo.lock, a manifest or a crate's targets:
@@ -445,5 +451,6 @@
       packages = lib.genAttrs systems (system: (perSystem system).packages);
       checks = lib.genAttrs systems (system: (perSystem system).checks);
       devShells = lib.genAttrs systems (system: (perSystem system).devShells);
+      vbuildToolchains = lib.genAttrs systems (system: (perSystem system).vbuildToolchains);
     };
 }
