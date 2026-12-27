@@ -278,7 +278,7 @@ rm -rf /work/tmp/cargo-home /work/tmp/target /work/out/examples
 mkdir -p /work/tmp/cargo-home /work/out/examples
 printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
 export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home CARGO_TARGET_DIR=/work/tmp/target
-export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always
+export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always CARGO_PROFILE_E2E_STRIP=debuginfo
 export DASSIE_WALLET_DIST=/work/src/_deps/wallet-dist/dist
 cd /work/src
 cargo build --locked --offline --profile e2e -p dassie-cli
@@ -325,6 +325,11 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --ws /work/tmp/ws \
   --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
 cp "$TC/share/vbuild/dprint.json" /work/tmp/ws/dprint.json
+csstype_dir=$(find /work/tmp/ws/node_modules/.pnpm -maxdepth 3 -type d -name csstype | head -n 1)
+if [ -n "$csstype_dir" ]; then
+  mkdir -p /work/tmp/ws/node_modules/.pnpm/node_modules
+  ln -s "$csstype_dir" /work/tmp/ws/node_modules/.pnpm/node_modules/csstype
+fi
 mkdir -p /work/tmp/dprint-cache
 export HOME=/work/tmp TMPDIR=/work/tmp CI=true
 export DPRINT_CACHE_DIR=/work/tmp/dprint-cache
