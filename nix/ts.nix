@@ -15,8 +15,9 @@
 #   systemd's socket activation. Each build has its own network namespace,
 #   so the tests' fixed ports are free.
 #
-# What the sandbox can't do, checking the lockfile against the registries
-# (the release-age rule), CI's `nix` job does on the runner.
+# Checking the lockfile against the registries (the release-age rule) needs
+# network access and is not run in the offline sandbox; `pnpm install`
+# enforces it locally when updating `pnpm-lock.yaml`.
 {
   lib,
   pkgs,
