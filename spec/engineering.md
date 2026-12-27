@@ -55,7 +55,7 @@ For the same reason no Rust test's outcome depends on how fast the machine is: a
 
 ## CI rebuilds only what changed
 
-The flake's checks are kept by their inputs, so a check reruns only when something it reads changed, and a pull request waits only for what it touched.
+`vbuild` CAS actions (`BUILD.toml` and per-crate Cargo targets) and the flake's checks are keyed by their inputs, so a check reruns only when something it reads changed, and a pull request waits only for what it touched.
 
 - **A derivation reads only what it needs.** Its source is the files it builds from, not the repository; a file only one check reads joins that check's source alone.
 - **Heavy work sits in the derivation with the fewest inputs.** A step that gathers pieces (a check, a bundle, a package) builds often, since it reads everything it gathers, so it only puts together what derivations upstream built; compiling, installing packages and building the apps happen upstream, in a derivation of their own if need be, which changes only when its own inputs do.
@@ -69,7 +69,7 @@ The flake's checks are kept by their inputs, so a check reruns only when somethi
 
 ## Decisions
 
-- [build-system](decisions/build-system.md): the Nix flake for CI and releases.
+- [build-system](decisions/build-system.md): `vbuild` CAS for CI, the Nix flake for releases and dev shells.
 - [crate-by-crate-builds](decisions/crate-by-crate-builds.md): CI builds and tests the Rust workspace crate by crate.
 - [tigerstyle](decisions/tigerstyle.md): pragmatic TigerStyle and deterministic simulation, and why determinism comes first.
 - [own-books](decisions/own-books.md): each node keeps its own books; why not reconcile.

@@ -147,7 +147,8 @@
       <p>
         <code>node --run ci</code> runs every Node step in order, building
         what each needs first. With Nix, <code>nix flake check</code> runs
-        what CI runs, Rust and TypeScript alike, in the Nix sandbox.
+        the full suite locally, Rust and TypeScript alike, in the Nix sandbox
+        (CI on Vorstand Code runs the checks natively in <code>vbuild</code> CAS).
       </p>
       <p>
         Two more need something extra. The updater's tests need the test

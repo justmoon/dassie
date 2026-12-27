@@ -107,7 +107,7 @@ Peers settle over a settlement hub they share: the credit each extends the other
 
 ## Building and testing
 
-The easiest way to get every tool at the right version is [Nix](https://nixos.org): `nix develop` gives you a shell with all of them, and `nix flake check` runs what CI runs (CI builds those checks on the Vorstand Nix cloud), offline; CI also checks the lockfile against the npm and JSR registries, which `pnpm install` does too.
+The easiest way to get every tool at the right version is [Nix](https://nixos.org): `nix develop` gives you a shell with all of them, and `nix flake check` runs the full suite locally in the Nix sandbox offline (CI on Vorstand Code runs the workspace's checks natively in `vbuild` CAS via `BUILD.toml`).
 
 Without Nix, you need:
 
