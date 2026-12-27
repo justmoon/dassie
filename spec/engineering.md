@@ -69,7 +69,7 @@ For the same reason no Rust test's outcome depends on how fast the machine is: a
 
 ## Decisions
 
-- [build-system](decisions/build-system.md): the Nix flake for CI and releases.
+- [build-system](decisions/build-system.md): `vbuild` CAS for CI, the Nix flake for releases and dev shells.
 - [crate-by-crate-builds](decisions/crate-by-crate-builds.md): CI builds and tests the Rust workspace crate by crate.
 - [tigerstyle](decisions/tigerstyle.md): pragmatic TigerStyle and deterministic simulation, and why determinism comes first.
 - [own-books](decisions/own-books.md): each node keeps its own books; why not reconcile.
