@@ -12,6 +12,7 @@ let
     pkgs.libsoup_3
     pkgs.glib
     pkgs.libayatana-appindicator
+    pkgs.dbus
   ];
   desktopLibOutputs = builtins.concatMap (
     p:
@@ -21,18 +22,30 @@ let
       (pkgs.lib.getLib p)
     ]
   ) desktopLibDeps;
+  pkgConfigSearchPath = pkgs.lib.makeSearchPathOutput "dev" "lib/pkgconfig" desktopLibOutputs
+    + ":"
+    + pkgs.lib.makeSearchPathOutput "dev" "share/pkgconfig" desktopLibOutputs
+    + ":"
+    + pkgs.lib.makeSearchPath "lib/pkgconfig" desktopLibOutputs
+    + ":"
+    + pkgs.lib.makeSearchPath "share/pkgconfig" desktopLibOutputs;
+  pkgConfigWrapped = pkgs.writeShellScriptBin "pkg-config" ''
+    export PKG_CONFIG_PATH="${pkgConfigSearchPath}''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    exec ${pkgs.pkg-config}/bin/pkg-config "$@"
+  '';
 in
 tcLib.mkToolchain {
   name = "desktop-linux";
   inputFiles = [
     "nix/desktop-libs.nix"
+    "nix/toolchains/desktop-linux.nix"
     "rust-toolchain.toml"
   ];
   paths = [
     rustToolchain
     pkgs.stdenv.cc
     pkgs.llvmPackages.lld
-    pkgs.pkg-config
+    pkgConfigWrapped
     pkgs.git
     pkgs.gnugrep
     pkgs.gnused
