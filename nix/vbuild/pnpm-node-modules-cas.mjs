@@ -6,6 +6,13 @@
 // Zero external dependencies (Node 26 built-ins only). Used by declarative
 // `BUILD.toml` targets and OCI builders that mount npm packages via CAS
 // (`kind = "pnpm-lock"`).
+//
+// Integrity verification: `vbuild-core` (`load_pnpm`) parses `pnpm-lock.yaml`
+// and `vbuild-ci` (`pkg_fetch`) downloads each tarball strictly from
+// allowlisted registry hosts (`registry.npmjs.org`, `npm.jsr.io`), verifies its
+// SHA-512 `integrity` digest from `pnpm-lock.yaml` before unpacking into CAS,
+// and mounts the verified, content-addressed directories read-only under
+// `/work/pkgs/npm/` before this script runs.
 
 import {
   chmodSync,

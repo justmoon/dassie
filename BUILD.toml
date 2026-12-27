@@ -199,7 +199,7 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --ws /work/tmp/ws \
   --member . --member apps/wallet --member packages/rpc --member packages/ui --member packages/wasm
 export HOME=/work/tmp TMPDIR=/work/tmp NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
-(cd /work/tmp/ws/apps/wallet && node --run build)
+(cd /work/tmp/ws/apps/wallet && node ./node_modules/vite/bin/vite.js build --configLoader native)
 cp -r /work/tmp/ws/apps/wallet/dist /work/out/dist
 ''']
 outputs = ["dist"]
@@ -246,7 +246,7 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --ws /work/tmp/ws \
   --member . --member apps/website --member packages/rpc --member packages/ui --member packages/wasm
 export HOME=/work/tmp TMPDIR=/work/tmp NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
-(cd /work/tmp/ws/apps/website && node --run build)
+(cd /work/tmp/ws/apps/website && node ./node_modules/vite/bin/vite.js build --configLoader native)
 cp -r /work/tmp/ws/apps/website/dist /work/out/dist
 ''']
 outputs = ["dist"]
@@ -325,14 +325,18 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --ws /work/tmp/ws \
   --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
 cp "$TC/share/vbuild/dprint.json" /work/tmp/ws/dprint.json
+mkdir -p /work/tmp/dprint-cache
 export HOME=/work/tmp TMPDIR=/work/tmp CI=true
-export DPRINT_CACHE_DIR="$TC/share/vbuild/dprint-cache"
-export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+export DPRINT_CACHE_DIR=/work/tmp/dprint-cache
+export PATH="$PATH:/work/tmp/ws/node_modules/.bin"
 cd /work/tmp/ws
 dprint check
 oxlint
-node --run typecheck
-node --run lint:proto
+for project in . apps/* packages/* tests/*; do
+  [ -f "$project/tsconfig.json" ] || continue
+  node /work/tmp/ws/node_modules/typescript/bin/tsc -p "$project"
+done
+buf lint proto
 touch /work/out/ok
 ''']
 outputs = ["ok"]
@@ -359,7 +363,8 @@ mkdir -p /work/tmp/ws/packages/wasm/gen /work/tmp/ws/apps/wallet/dist /work/tmp/
 cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
 cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wallet/dist/
 cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
-cp -r --no-preserve=mode /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+cp -r /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+chmod -R u+w /work/tmp/ws/target/e2e
 node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --lock /work/src/pnpm-lock.yaml \
   --pkgs /work/pkgs/npm \
@@ -367,10 +372,10 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
 export HOME=/work/tmp TMPDIR=/work/tmp CI=true CARGO_HOME=/work/tmp/cargo-home
 export NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
-export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+export PATH="$PATH:/work/tmp/ws/node_modules/.bin"
 cd /work/tmp/ws
 rm -f scripts/spec_test.ts
-node --run build:dashboard
+(cd apps/dev-dashboard && node ./node_modules/vite/bin/vite.js build --configLoader native)
 node --run test
 touch /work/out/ok
 ''']
@@ -428,7 +433,8 @@ mkdir -p /work/tmp/ws/packages/wasm/gen /work/tmp/ws/apps/wallet/dist /work/tmp/
 cp -r --no-preserve=mode /work/src/_deps/wasm-modules/web /work/tmp/ws/packages/wasm/gen/web
 cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wallet/dist/
 cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
-cp -r --no-preserve=mode /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+cp -r /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
+chmod -R u+w /work/tmp/ws/target/e2e
 node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --lock /work/src/pnpm-lock.yaml \
   --pkgs /work/pkgs/npm \
@@ -440,7 +446,7 @@ export CHROME_BIN="$(command -v chromium)"
 export FONTCONFIG_FILE="$TC/share/vbuild/fonts.conf"
 export DASSIE_INTEROP_PEER=/work/tmp/ws/target/e2e/examples/interop_peer
 export DASSIE_TLS_INTEROP=/work/tmp/ws/target/e2e/examples/tls_interop
-export PATH="/work/tmp/ws/node_modules/.bin:$PATH"
+export PATH="$PATH:/work/tmp/ws/node_modules/.bin"
 cd /work/tmp/ws
 node --run test:e2e
 touch /work/out/ok
