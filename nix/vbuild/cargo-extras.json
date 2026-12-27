@@ -1,0 +1,123 @@
+{
+  "build_cas_deps": {},
+  "build_nix_leaf_crates": [],
+  "check_features": {
+    "dassie-cli": [
+      "test-key"
+    ],
+    "dassie-release": [
+      "tool"
+    ],
+    "dassie-wasm": [
+      "identity",
+      "stream"
+    ]
+  },
+  "check_features_crates": [
+    "dassie-cli",
+    "dassie-release",
+    "dassie-wasm"
+  ],
+  "crate_toolchains": {
+    "dassie-desktop": "desktop-linux"
+  },
+  "extra_files": {
+    "dassie-cli": [
+      "resources/",
+      "testdata/release/",
+      "testdata/tls/"
+    ],
+    "dassie-desktop": [
+      "Cargo.toml"
+    ],
+    "dassie-node": [
+      "proto/",
+      "testdata/tls/"
+    ],
+    "dassie-release": [
+      "testdata/release/"
+    ],
+    "dassie-wallet-assets": [
+      "crates/dassie-node/src/http/mime.rs"
+    ]
+  },
+  "extra_members": [],
+  "nix_leaf_crates": [],
+  "test_cas_deps": {},
+  "test_env": {
+    "dassie-base64url": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-cli": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-connector": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-feed": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-hub": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-identity": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-ilp": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-kit": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-ledger": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-node": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-node-core": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-oer": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-payments": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-peer": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-release": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-settlement": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-stream": {
+      "PROPTEST_RNG_SEED": "0"
+    },
+    "dassie-xrpl": {
+      "PROPTEST_RNG_SEED": "0"
+    }
+  },
+  "test_extra_files": {
+    "dassie-cli": [
+      "crates/dassie-node/tests/support/"
+    ],
+    "dassie-feed": [
+      "testdata/feed/"
+    ],
+    "dassie-hub": [
+      "crates/dassie-identity/tests/data/paths.json",
+      "testdata/hub/"
+    ],
+    "dassie-peer": [
+      "crates/dassie-oer/tests/data/"
+    ],
+    "dassie-xrpl": [
+      "crates/dassie-identity/tests/data/chain.json",
+      "resources/proof-server/xrpld-mainnet.cfg",
+      "resources/proof-server/xrpld-testnet.cfg"
+    ]
+  }
+}
