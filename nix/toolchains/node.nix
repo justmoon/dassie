@@ -3,6 +3,7 @@
 {
   pkgs,
   tcLib,
+  rustToolchain,
 }:
 let
   dprintJson = builtins.readFile ../../dprint.json;
@@ -23,10 +24,14 @@ let
   dprintCache = pkgs.runCommand "vbuild-dprint-cache" { } ''
     mkdir -p "$out"
   '';
+  fontsConf = pkgs.makeFontsConf {
+    fontDirectories = [ pkgs.dejavu_fonts ];
+  };
   dprintSupport = pkgs.runCommand "vbuild-dprint-support" { } ''
     mkdir -p "$out/share/vbuild"
     ln -s ${dprintConfig} "$out/share/vbuild/dprint.json"
     ln -s ${dprintCache} "$out/share/vbuild/dprint-cache"
+    ln -s ${fontsConf} "$out/share/vbuild/fonts.conf"
   '';
 in
 tcLib.mkToolchain {
@@ -34,6 +39,7 @@ tcLib.mkToolchain {
   inputFiles = [
     ".oxlintrc.json"
     "dprint.json"
+    "rust-toolchain.toml"
   ];
   paths = [
     pkgs.nodejs_26
@@ -45,6 +51,8 @@ tcLib.mkToolchain {
     pkgs.pebble
     pkgs.systemd
     pkgs.mkcert
+    pkgs.minisign
+    rustToolchain
     pkgs.which
     pkgs.git
     pkgs.gnugrep

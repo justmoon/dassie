@@ -12,6 +12,7 @@ tcLib.mkToolchain {
   paths = [
     rustToolchain
     pkgs.cargo-deny
+    pkgs.systemd
     pkgs.stdenv.cc
     pkgs.llvmPackages.lld
     pkgs.pkg-config
