@@ -4,11 +4,13 @@
 
 ## Decision
 
-Follow Vorstand: a Nix flake for CI and release builds, plain `cargo` and `node --run` locally. The binaries are cross-compiled from one Linux builder with musl, and the wallet is built in the Nix sandbox from the lockfile's hashes.
+Follow Vorstand: `vbuild` CAS (`BUILD.toml`, `nix/toolchains/`, `nix/vbuild/`) for CI on Vorstand Code (`NXV CI`), a Nix flake (`flake.nix`) for release builds, desktop packaging and dev shells, and plain `cargo` and `node --run` locally. The release binaries are cross-compiled from one Linux builder with musl, and the wallet is built in the sandbox from the lockfile's hashes.
 
-The TypeScript checks build in the sandbox too, offline: the packages from the lockfile's hashes, dprint's plugins from the checksums `dprint.json` pins, and the binaries the tests run built once, by the flake. Only checking the lockfile against the registries, which needs the network, runs outside it.
+**Why `vbuild` for CI:** Vorstand retired its legacy Nix flake CI controller in favor of multi-repo `vbuild-ci`. Running Dassie's CI natively in `vbuild` CAS avoids per-commit Nix flake evaluation, evaluates only the changed action graph from `Cargo.toml` and `BUILD.toml`, shares per-crate `rustc` compilation across commits and pull requests via CAS, and isolates each action in a hermetic Kata microVM with integrity-verified CAS mounts for `Cargo.lock` and `pnpm-lock.yaml` (downloading strictly from allowlisted hosts and checking every SHA-512/SHA-256 digest before mounting read-only).
 
-On Vorstand Code (`NXV CI`), pre-merge and `main` gates run natively in `vbuild` CAS (`BUILD.toml`, `nix/toolchains/`, `nix/vbuild/`) against hermetic Nix-built toolchains (`vbuildToolchains`) and integrity-verified CAS package mounts (`Cargo.lock` and `pnpm-lock.yaml`). The Nix flake remains canonical for release cross-builds (`nix/release.nix`), desktop packaging (`nix/desktop.nix`), and local dev shells (`nix develop`).
+**Accepted trade-offs vs. the Nix flake checks:** `vbuild-core` runs per-crate `cargo clippy --tests` and `cargo test` natively rather than `crate2nix` + `cargo-nextest` (so per-crate tests run in-process without nextest's `--no-tests=fail` or 2-minute per-test timeout, and `cargo-nix-current`, `nixos-units`, `installer`, and `desktop` remain in `flake.nix` rather than `BUILD.toml` until migrated or retired). Only checking the pnpm lockfile against the registries (`minimumReleaseAge`), which needs the network, remains outside the offline sandbox.
+
+The TypeScript checks build in the sandbox too, offline: the packages from the lockfile's hashes, dprint's plugins from the checksums `dprint.json` pins, and the binaries the tests run built once as an internal CAS producer (`e2e-binaries`).
 
 ## Rejected
 

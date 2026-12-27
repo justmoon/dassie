@@ -325,12 +325,21 @@ node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --ws /work/tmp/ws \
   --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
 cp "$TC/share/vbuild/dprint.json" /work/tmp/ws/dprint.json
-csstype_dir=$(find /work/tmp/ws/node_modules/.pnpm -maxdepth 3 -type d -name csstype | head -n 1)
-if [ -n "$csstype_dir" ]; then
-  mkdir -p /work/tmp/ws/node_modules/.pnpm/node_modules
-  ln -s "$csstype_dir" /work/tmp/ws/node_modules/.pnpm/node_modules/csstype
-fi
-mkdir -p /work/tmp/dprint-cache
+mkdir -p /work/tmp/ws/node_modules/.pnpm/node_modules /work/tmp/dprint-cache
+for pkgdir in /work/tmp/ws/node_modules/.pnpm/*/node_modules/*; do
+  [ -e "$pkgdir" ] || continue
+  base="$(basename "$pkgdir")"
+  if [[ "$base" == @* ]]; then
+    mkdir -p "/work/tmp/ws/node_modules/.pnpm/node_modules/$base"
+    for scoped in "$pkgdir"/*; do
+      [ -e "$scoped" ] || continue
+      sbase="$(basename "$scoped")"
+      [ -e "/work/tmp/ws/node_modules/.pnpm/node_modules/$base/$sbase" ] || ln -s "$scoped" "/work/tmp/ws/node_modules/.pnpm/node_modules/$base/$sbase"
+    done
+  else
+    [ -e "/work/tmp/ws/node_modules/.pnpm/node_modules/$base" ] || ln -s "$pkgdir" "/work/tmp/ws/node_modules/.pnpm/node_modules/$base"
+  fi
+done
 export HOME=/work/tmp TMPDIR=/work/tmp CI=true
 export DPRINT_CACHE_DIR=/work/tmp/dprint-cache
 export PATH="$PATH:/work/tmp/ws/node_modules/.bin"
@@ -370,6 +379,7 @@ cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wa
 cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
 cp -r /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
 chmod -R u+w /work/tmp/ws/target/e2e
+chmod +x /work/tmp/ws/target/e2e/dassie /work/tmp/ws/target/e2e/dassie-release /work/tmp/ws/target/e2e/examples/*
 node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --lock /work/src/pnpm-lock.yaml \
   --pkgs /work/pkgs/npm \
@@ -440,11 +450,27 @@ cp -r --no-preserve=mode /work/src/_deps/wallet-dist/dist/. /work/tmp/ws/apps/wa
 cp -r --no-preserve=mode /work/src/_deps/website-dist/dist/. /work/tmp/ws/apps/website/dist/
 cp -r /work/src/_deps/e2e-binaries/. /work/tmp/ws/target/e2e/
 chmod -R u+w /work/tmp/ws/target/e2e
+chmod +x /work/tmp/ws/target/e2e/dassie /work/tmp/ws/target/e2e/dassie-release /work/tmp/ws/target/e2e/examples/*
 node /work/src/nix/vbuild/pnpm-node-modules-cas.mjs \
   --lock /work/src/pnpm-lock.yaml \
   --pkgs /work/pkgs/npm \
   --ws /work/tmp/ws \
   --member . --member apps/dev --member apps/dev-dashboard --member apps/dsusd-keeper --member apps/wallet --member apps/website --member packages/rpc --member packages/ui --member packages/wasm --member tests/e2e --member tests/interop
+mkdir -p /work/tmp/ws/node_modules/.pnpm/node_modules
+for pkgdir in /work/tmp/ws/node_modules/.pnpm/*/node_modules/*; do
+  [ -e "$pkgdir" ] || continue
+  base="$(basename "$pkgdir")"
+  if [[ "$base" == @* ]]; then
+    mkdir -p "/work/tmp/ws/node_modules/.pnpm/node_modules/$base"
+    for scoped in "$pkgdir"/*; do
+      [ -e "$scoped" ] || continue
+      sbase="$(basename "$scoped")"
+      [ -e "/work/tmp/ws/node_modules/.pnpm/node_modules/$base/$sbase" ] || ln -s "$scoped" "/work/tmp/ws/node_modules/.pnpm/node_modules/$base/$sbase"
+    done
+  else
+    [ -e "/work/tmp/ws/node_modules/.pnpm/node_modules/$base" ] || ln -s "$pkgdir" "/work/tmp/ws/node_modules/.pnpm/node_modules/$base"
+  fi
+done
 export HOME=/work/tmp TMPDIR=/work/tmp CI=true
 export NODE_COMPILE_CACHE=/work/tmp/node-compile-cache
 export CHROME_BIN="$(command -v chromium)"
