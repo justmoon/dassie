@@ -1,0 +1,67 @@
+{
+  "effects": {
+    "dassie-release": {
+      "plan": "effects.x86_64-linux.dassie-release-plan",
+      "requires": [
+        "checks.x86_64-linux"
+      ],
+      "run": "effects.x86_64-linux.dassie-release",
+      "watch_files": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "flake.lock",
+        "nix/deploy/build-effect.mjs",
+        "nix/deploy/release-effect.mjs",
+        "nix/flake/flake.nix",
+        "nix/flake/module.nix",
+        "nix/flake/package.nix",
+        "resources/installer/install.sh",
+        "resources/minisign.pub",
+        "scripts/flake-latest.ts",
+        "scripts/release.ts"
+      ],
+      "watch_prefixes": [
+        "apps/wallet/",
+        "crates/",
+        "packages/rpc/",
+        "packages/ui/",
+        "packages/wasm/",
+        "proto/",
+        "resources/systemd/"
+      ]
+    },
+    "dassie-website": {
+      "plan": "effects.x86_64-linux.dassie-website-plan",
+      "requires": [
+        "checks.x86_64-linux"
+      ],
+      "run": "effects.x86_64-linux.dassie-website",
+      "watch_files": [
+        "apps/website/headers.json",
+        "apps/website/src/docs.ts",
+        "nix/deploy/build-effect.mjs",
+        "nix/deploy/website-effect.mjs",
+        "resources/minisign.pub",
+        "scripts/website/check.sh"
+      ],
+      "watch_prefixes": [
+        "apps/website/",
+        "crates/dassie-base64url/",
+        "crates/dassie-identity/",
+        "crates/dassie-ilp/",
+        "crates/dassie-kit/",
+        "crates/dassie-oer/",
+        "crates/dassie-stream/",
+        "crates/dassie-wasm/",
+        "packages/rpc/",
+        "packages/ui/",
+        "packages/wasm/"
+      ]
+    }
+  },
+  "gated_attrs": [
+    "effects.x86_64-linux.dassie-website",
+    "effects.x86_64-linux.dassie-website-plan"
+  ],
+  "version": 1
+}

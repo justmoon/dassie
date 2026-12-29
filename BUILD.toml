@@ -483,3 +483,201 @@ node --run test:e2e
 touch /work/out/ok
 ''']
 outputs = ["ok"]
+
+[[target]]
+name = "release-binaries"
+kind = "whole-tree-check"
+role = "internal"
+toolchain = "release"
+deps = ["wallet-dist"]
+cas_lockfiles = [
+  { kind = "cargo-lock", path = "Cargo.lock" },
+]
+watch_prefixes = [
+  "crates/",
+  "proto/",
+  "resources/",
+]
+watch_files = [
+  ".cargo/config.toml",
+  "Cargo.lock",
+  "Cargo.toml",
+  "clippy.toml",
+  "rust-toolchain.toml",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+rm -rf /work/tmp/cargo-home /work/tmp/target
+mkdir -p /work/tmp/cargo-home /work/out
+printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "/work/pkgs/cargo"\n' > /work/tmp/cargo-home/config.toml
+export HOME=/work/tmp CARGO_HOME=/work/tmp/cargo-home CARGO_TARGET_DIR=/work/tmp/target
+export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=always CARGO_PROFILE_RELEASE_STRIP=symbols
+export DASSIE_WALLET_DIST=/work/src/_deps/wallet-dist/dist
+export DASSIE_RELEASE_KEY=/work/src/resources/minisign.pub
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=x86_64-unknown-linux-musl-cc
+export CC_x86_64_unknown_linux_musl=x86_64-unknown-linux-musl-cc
+export AR_x86_64_unknown_linux_musl=x86_64-unknown-linux-musl-ar
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-unknown-linux-musl-cc
+export CC_aarch64_unknown_linux_musl=aarch64-unknown-linux-musl-cc
+export AR_aarch64_unknown_linux_musl=aarch64-unknown-linux-musl-ar
+cd /work/src
+cargo build --locked --offline --profile release --target x86_64-unknown-linux-musl -p dassie-cli
+cargo build --locked --offline --profile release --target aarch64-unknown-linux-musl -p dassie-cli
+cargo build --locked --offline --profile release -p dassie-release --features tool
+cp /work/tmp/target/x86_64-unknown-linux-musl/release/dassie /work/out/dassie-x64
+cp /work/tmp/target/aarch64-unknown-linux-musl/release/dassie /work/out/dassie-arm64
+cp /work/tmp/target/release/dassie-release /work/out/dassie-release
+# Verify both release binaries are statically linked (no PT_INTERP / DT_NEEDED),
+# and run the x64 smoke checks (`--version`, `verify-install`, `DASSIE_DEV_LIVE_REALM`).
+for bin in /work/out/dassie-x64 /work/out/dassie-arm64; do
+  if readelf --program-headers "$bin" | grep -q INTERP || readelf --dynamic "$bin" | grep -q NEEDED; then
+    echo "$bin is dynamically linked" >&2
+    exit 1
+  fi
+done
+ws_ver=$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1} in_pkg && /^version =/{print $2; exit}' /work/src/Cargo.toml)
+[ "$(/work/out/dassie-x64 --version)" = "dassie $ws_ver" ]
+/work/out/dassie-x64 verify-install
+live_status=0
+DASSIE_STATE_DIRECTORY=/work/tmp/live DASSIE_DEV_LIVE_REALM=1 \
+  timeout 60 /work/out/dassie-x64 daemon 2> /work/tmp/live.err || live_status=$?
+if [ "$live_status" != 1 ] || ! grep -q '^dassie: DASSIE_DEV_LIVE_REALM' /work/tmp/live.err; then
+  echo "dassie-x64 did not refuse DASSIE_DEV_LIVE_REALM (exit $live_status)" >&2
+  cat /work/tmp/live.err >&2
+  exit 1
+fi
+''']
+outputs = [
+  "dassie-x64",
+  "dassie-arm64",
+  "dassie-release",
+]
+
+[[target]]
+name = "effect:dassie-release"
+nxv_attr = "effects.x86_64-linux.dassie-release"
+kind = "deploy-effect"
+role = "effect"
+toolchain = "release"
+deps = ["release-binaries"]
+watch_prefixes = [
+  "nix/flake/",
+  "resources/systemd/",
+]
+watch_files = [
+  "flake.lock",
+  "nix/deploy/build-effect.mjs",
+  "nix/deploy/release-effect.mjs",
+  "resources/installer/install.sh",
+  "resources/minisign.pub",
+  "scripts/flake-latest.ts",
+  "scripts/release.ts",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+node /work/src/nix/deploy/build-effect.mjs \
+  --target dassie-release \
+  --mode apply \
+  --toolchain "$TC" \
+  --src /work/src \
+  --release-binaries /work/src/_deps/release-binaries \
+  --out /work/out
+''']
+outputs = ["bin/apply", "share/deploy"]
+
+[[target]]
+name = "effect:dassie-release-plan"
+nxv_attr = "effects.x86_64-linux.dassie-release-plan"
+kind = "deploy-effect"
+role = "effect"
+toolchain = "release"
+watch_files = [
+  "nix/deploy/build-effect.mjs",
+  "nix/deploy/release-effect.mjs",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+node /work/src/nix/deploy/build-effect.mjs \
+  --target dassie-release \
+  --mode plan \
+  --toolchain "$TC" \
+  --src /work/src \
+  --out /work/out
+''']
+outputs = ["bin/plan", "share/deploy"]
+
+[[target]]
+name = "effect:dassie-website"
+nxv_attr = "effects.x86_64-linux.dassie-website"
+kind = "deploy-effect"
+role = "effect"
+toolchain = "release"
+deps = ["website-dist"]
+watch_files = [
+  "apps/website/headers.json",
+  "apps/website/src/docs.ts",
+  "nix/deploy/build-effect.mjs",
+  "nix/deploy/website-effect.mjs",
+  "scripts/website/check.sh",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+node /work/src/nix/deploy/build-effect.mjs \
+  --target dassie-website \
+  --mode apply \
+  --toolchain "$TC" \
+  --src /work/src \
+  --website-dist /work/src/_deps/website-dist/dist \
+  --out /work/out
+''']
+outputs = ["bin/apply", "share/deploy"]
+
+[[target]]
+name = "effect:dassie-website-plan"
+nxv_attr = "effects.x86_64-linux.dassie-website-plan"
+kind = "deploy-effect"
+role = "effect"
+toolchain = "release"
+watch_files = [
+  "nix/deploy/build-effect.mjs",
+  "nix/deploy/website-effect.mjs",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+TC="${PATH%/bin}"
+node /work/src/nix/deploy/build-effect.mjs \
+  --target dassie-website \
+  --mode plan \
+  --toolchain "$TC" \
+  --src /work/src \
+  --out /work/out
+''']
+outputs = ["bin/plan", "share/deploy"]
+
+[[target]]
+name = "release-effect-test"
+nxv_attr = "checks.x86_64-linux.release-effect-test"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "release"
+deps = ["e2e-binaries"]
+watch_prefixes = [
+  "nix/flake/",
+  "resources/systemd/",
+  "testdata/release/",
+]
+watch_files = [
+  "nix/deploy/release-effect.mjs",
+  "nix/deploy/release-effect_test.mjs",
+  "resources/installer/install.sh",
+  "scripts/release.ts",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+export HOME=/work/tmp TMPDIR=/work/tmp
+export DASSIE_RELEASE_VERIFIER=/work/src/_deps/e2e-binaries/dassie-release
+chmod +x /work/tmp/verifier 2>/dev/null || true
+cp /work/src/_deps/e2e-binaries/dassie-release /work/tmp/dassie-release
+chmod +x /work/tmp/dassie-release
+export DASSIE_RELEASE_VERIFIER=/work/tmp/dassie-release
+node --test /work/src/nix/deploy/release-effect_test.mjs
+touch /work/out/ok
+''']
+outputs = ["ok"]
