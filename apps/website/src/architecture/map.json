@@ -446,7 +446,7 @@
       "w": 148,
       "desc": "How Dassie ships: vbuild CAS builds static binaries for x64 and arm64 with the wallet inside, the manual dassie-release Vorstand Deploy effect signs and publishes them to get.dassie.land, and systemd runs the node and updates it every day. On NixOS, a flake from the mirror runs the same binary.",
       "does": [
-        "Static musl binaries, deterministic bundles and the mirror tree, built in vbuild CAS (and reproducible locally via Nix)",
+        "Static musl binaries, deterministic bundles and the mirror tree, built in vbuild CAS (`nix build .#release` also builds an unsigned tree locally)",
         "`SHA256SUMS`, signed with minisign; the signature names the version",
         "Manual releases triggered from Vorstand Code on main, checked by dassie-release before upload",
         "`install.sh`, and systemd units for the node, its sockets and the daily update",
