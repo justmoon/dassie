@@ -12,4 +12,5 @@ in
   desktop-linux = import ./desktop-linux.nix { inherit pkgs tcLib rustToolchain; };
   wasm = import ./wasm.nix { inherit pkgs tcLib rustToolchain wasmBindgen; };
   node = import ./node.nix { inherit pkgs tcLib rustToolchain; };
+  release = import ./release.nix { inherit pkgs tcLib; };
 }
