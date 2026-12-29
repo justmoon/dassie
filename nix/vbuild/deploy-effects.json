@@ -17,6 +17,7 @@
         "nix/flake/package.nix",
         "resources/installer/install.sh",
         "resources/minisign.pub",
+        "scripts/flake-latest.ts",
         "scripts/release.ts"
       ],
       "watch_prefixes": [

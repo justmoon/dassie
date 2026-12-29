@@ -51,6 +51,7 @@ if (target === "dassie-release") {
     copyFileSync(join(srcDir, "resources", "minisign.pub"), join(shareDir, "minisign.pub"));
     copyFileSync(join(srcDir, "resources", "installer", "install.sh"), join(shareDir, "install.sh"));
     copyFileSync(join(srcDir, "scripts", "release.ts"), join(shareDir, "release.ts"));
+    copyFileSync(join(srcDir, "scripts", "flake-latest.ts"), join(shareDir, "flake-latest.ts"));
 
     mkdirSync(join(shareDir, "flake"), { recursive: true });
     for (const f of ["flake.nix", "package.nix", "module.nix"]) {
@@ -86,21 +87,16 @@ if (target === "dassie-release") {
     chmodSync(join(shareDir, "scripts", "website", "check.sh"), 0o755);
     copyFileSync(join(srcDir, "apps", "website", "headers.json"), join(shareDir, "apps", "website", "headers.json"));
     copyFileSync(join(srcDir, "apps", "website", "src", "docs.ts"), join(shareDir, "apps", "website", "src", "docs.ts"));
-    // Wrapper check.sh at shareDir/check.sh forwarding to shareDir/scripts/website/check.sh
-    writeFileSync(
-      join(shareDir, "check.sh"),
-      `#!/bin/sh\nexec "$(dirname "$0")/scripts/website/check.sh" "$@"\n`,
-      { mode: 0o755 },
-    );
   }
 }
 
 const caBundle = join(tcDir, "share", "vbuild", "ca-bundle.crt");
+const bashPath = join(tcDir, "bin", "bash");
 const entryPath = join(binDir, mode);
-const wrapper = `#!/bin/sh
-set -eu
-HERE="$(cd "$(dirname "$0")/.." && pwd -P)"
+const wrapper = `#!${bashPath}
+set -euo pipefail
 export PATH="${join(tcDir, "bin")}\${PATH:+:\$PATH}"
+HERE="$(cd "$(dirname "$0")/.." && pwd -P)"
 export SSL_CERT_FILE="${caBundle}"
 export NODE_EXTRA_CA_CERTS="${caBundle}"
 export CURL_CA_BUNDLE="${caBundle}"

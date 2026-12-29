@@ -526,6 +526,25 @@ cargo build --locked --offline --profile release -p dassie-release --features to
 cp /work/tmp/target/x86_64-unknown-linux-musl/release/dassie /work/out/dassie-x64
 cp /work/tmp/target/aarch64-unknown-linux-musl/release/dassie /work/out/dassie-arm64
 cp /work/tmp/target/release/dassie-release /work/out/dassie-release
+# Verify both release binaries are statically linked (no PT_INTERP / DT_NEEDED),
+# and run the x64 smoke checks (`--version`, `verify-install`, `DASSIE_DEV_LIVE_REALM`).
+for bin in /work/out/dassie-x64 /work/out/dassie-arm64; do
+  if readelf --program-headers "$bin" | grep -q INTERP || readelf --dynamic "$bin" | grep -q NEEDED; then
+    echo "$bin is dynamically linked" >&2
+    exit 1
+  fi
+done
+ws_ver=$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1} in_pkg && /^version =/{print $2; exit}' /work/src/Cargo.toml)
+[ "$(/work/out/dassie-x64 --version)" = "dassie $ws_ver" ]
+/work/out/dassie-x64 verify-install
+live_status=0
+DASSIE_STATE_DIRECTORY=/work/tmp/live DASSIE_DEV_LIVE_REALM=1 \
+  timeout 60 /work/out/dassie-x64 daemon 2> /work/tmp/live.err || live_status=$?
+if [ "$live_status" != 1 ] || ! grep -q '^dassie: DASSIE_DEV_LIVE_REALM' /work/tmp/live.err; then
+  echo "dassie-x64 did not refuse DASSIE_DEV_LIVE_REALM (exit $live_status)" >&2
+  cat /work/tmp/live.err >&2
+  exit 1
+fi
 ''']
 outputs = [
   "dassie-x64",
@@ -550,6 +569,7 @@ watch_files = [
   "nix/deploy/release-effect.mjs",
   "resources/installer/install.sh",
   "resources/minisign.pub",
+  "scripts/flake-latest.ts",
   "scripts/release.ts",
 ]
 argv = ["bash", "-euo", "pipefail", "-c", '''

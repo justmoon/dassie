@@ -141,19 +141,17 @@ function output(command: string, args: string[]): Promise<string> {
   });
 }
 
-/** The paths whose change publishes the site, from nix/vbuild/deploy-effects.json. */
+/** The paths whose change publishes the site, from website.yml. */
 async function watched(): Promise<string[]> {
-  const manifest = JSON.parse(
-    await readFile(`${root}nix/vbuild/deploy-effects.json`, "utf8"),
-  ) as {
-    effects?: Record<string, { watch_prefixes?: string[] }>;
-  };
-  const prefixes = manifest.effects?.["dassie-website"]?.watch_prefixes;
-  assert(
-    prefixes && prefixes.length > 0,
-    "deploy-effects.json dassie-website has no watch_prefixes",
+  const workflow = await readFile(
+    `${root}.github/workflows/website.yml`,
+    "utf8",
   );
-  return prefixes.map((p) => p.replace(/\/$/, ""));
+  const list = workflow.match(/^ {4}paths:\n((?:(?: *#.*| {6}- .*)\n)+)/m)?.[1];
+  assert(list, "website.yml has no paths");
+  return [...list.matchAll(/^ {6}- (\S+)$/gm)].map((match) =>
+    match[1].replace(/\/\*\*$/, "")
+  );
 }
 
 /**
@@ -274,12 +272,9 @@ async function sitePackages(): Promise<Set<string>> {
   return packages;
 }
 
-test("the website deploy effect watches every crate and package the site is built from", async () => {
+test("the website workflow watches every crate and package the site is built from", async () => {
   const paths = await watched();
   for (const dir of [...await wasmCrates(), ...await sitePackages()]) {
-    assert(
-      paths.includes(dir),
-      `deploy-effects.json dassie-website does not watch ${dir}`,
-    );
+    assert(paths.includes(dir), `website.yml does not watch ${dir}`);
   }
 });

@@ -2,7 +2,7 @@
 
 `apps/website` builds `dassie.land`: the home page, the docs, the architecture page, the brand page, and the STREAM toy, which sends a STREAM payment over a simulated network in the browser with Dassie's own STREAM code compiled to WebAssembly. A bucket behind the release mirror's load balancer serves it ([website-hosting](../decisions/website-hosting.md)).
 
-**Paths:** `apps/website/`, `scripts/website/`, `nix/deploy/website-effect.mjs`
+**Paths:** `apps/website/`, `scripts/website/`, `.github/workflows/website.yml`
 **Read with:** [Stream](stream.md), [Wallet](wallet.md) (shared components), [Release](release.md) (what the Quick Start installs), [Node](node.md) (what the docs describe), [Testing](testing.md)
 
 ## Pages
@@ -61,7 +61,7 @@ Between them sits a connector, simulated one event at a time in `src/toy/simulat
 ## Deployment
 
 - **Where:** the bucket `dassie-website`, behind the load balancer that serves the mirror ([Release](release.md#the-mirror)). It answers `dassie.land`, and redirects `www.dassie.land` there. `scripts/website/provision.sh` makes the bucket, its backend with `headers.json`'s headers, the host rules, the certificates, the account that publishes and the `dassie.land` zone.
-- **Publishing:** Vorstand Deploy's automatic website effect (`effects.x86_64-linux.dassie-website` in `BUILD.toml` / `nix/vbuild/deploy-effects.json`, implemented by `nix/deploy/website-effect.mjs`) publishes the `vbuild` CAS `website-dist` build from `main` to `gs://dassie-website` whenever something the site is built from changes (assets first, then pages, then stale deletions, then `scripts/website/check.sh`); `build_test.ts` checks that `deploy-effects.json`'s `dassie-website.watch_prefixes` names every crate and package the site is built from. Pull requests get no preview.
+- **Publishing:** `.github/workflows/website.yml` builds the flake's `website` package (`nix/ts.nix`) from `main` on the Nix cloud (a separate build of the same sources that `vbuild` CI tests via `website-dist`), so the runner runs none of the build's code, and a second job fetches it from the cloud's cache and publishes it, whenever something the site is built from changes; `build_test.ts` checks that its `paths` name every crate and package the site is built from. Pull requests get no preview.
 - **`scripts/website/deploy.sh`** never leaves a page naming an asset that is not there yet: assets first, cached for good (their names hold their hash), then the pages, revalidated on every load, and only then does it delete what the build no longer has.
 - **`scripts/website/check.sh`** runs after each publish and fails when the live site's headers differ from `headers.json` (a backend provisioned with other headers), a page the home page links to does not redirect from its path without its slash with the load balancer's 308, a moved page's old path does not redirect to its new one with a 308, assets are not cached for good, or the WebAssembly is not `application/wasm`.
 

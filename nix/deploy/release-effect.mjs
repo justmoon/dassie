@@ -3,7 +3,9 @@
 // In `plan` mode: prints what would be packaged, signed, and published without
 // accessing Secret Manager or GCP.
 // In `apply` mode:
-//   1. Validates `DEPLOY_VERSION` (SemVer `X.Y.Z`).
+//   1. Validates `DEPLOY_VERSION` (SemVer `X.Y.Z`) and checks that
+//      `dassie-x64 --version` matches `dassie <DEPLOY_VERSION>` before touching
+//      Secret Manager.
 //   2. Obtains a GCP OAuth2 access token from the GKE Workload Identity
 //      metadata server (`dassie-release@dassie-390023.iam.gserviceaccount.com`).
 //   3. Reads `dassie-minisign-secret-key` (and optional `dassie-minisign-password`)
@@ -15,17 +17,19 @@
 //   5. Uploads versioned files immutably to `gs://get.dassie.land/<version>/`
 //      (verifying byte-for-byte equality on 412 AlreadyExists), updates
 //      `meta/latest` (unless superseded by a newer release) and `install.sh`,
-//      and points `get.dassie.land/flake/latest.tar.gz` at `<version>` in the
-//      `get-dassie-land` Compute URL map.
+//      and validates + patches `/flake/latest.tar.gz` on the `get-dassie-land`
+//      Compute URL map using `routeFlake` / `routes` from `scripts/flake-latest.ts`.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -34,17 +38,28 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const PROJECT = "dassie-390023";
 const BUCKET = process.env.DASSIE_MIRROR_BUCKET || "get.dassie.land";
 const URL_MAP = "get-dassie-land";
 const HOST = "get.dassie.land";
-const MATCHER = "get-dassie-land-flake";
 const FLAKE_PATH = "/flake/latest.tar.gz";
 const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 function sha256Hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+function gzipFile(srcPath, dstPath) {
+  const fd = openSync(dstPath, "w");
+  try {
+    execFileSync("gzip", ["-9", "--no-name", "-c", srcPath], {
+      stdio: ["ignore", fd, "inherit"],
+    });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 async function metadataToken() {
@@ -64,7 +79,7 @@ async function accessSecret(token, name, required) {
   const url =
     `https://secretmanager.googleapis.com/v1/projects/${PROJECT}/secrets/${name}/versions/latest:access`;
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.status === 404 && !required) return null;
+  if ((res.status === 404 || res.status === 403) && !required) return null;
   if (!res.ok) {
     throw new Error(`Secret Manager ${name}: ${res.status} ${await res.text()}`);
   }
@@ -150,8 +165,7 @@ function buildBundle(workDir, binPath, systemdDir, version, arch) {
     tarPath,
     "dassie",
   ]);
-  const gz = execFileSync("gzip", ["-9", "--no-name", "-c", tarPath]);
-  writeFileSync(gzPath, gz);
+  gzipFile(tarPath, gzPath);
   return gzPath;
 }
 
@@ -192,45 +206,90 @@ function buildFlakeTarball(workDir, flakeDir, version, bundlePaths) {
     tarPath,
     "dassie-flake",
   ]);
-  const gz = execFileSync("gzip", ["-9", "--no-name", "-c", tarPath]);
-  writeFileSync(gzPath, gz);
+  gzipFile(tarPath, gzPath);
   return gzPath;
 }
 
-function routeFlake(map, version) {
-  const hostRules = map.hostRules ?? [];
-  const pathMatchers = map.pathMatchers ?? [];
-  const existing = pathMatchers.find((m) => m.name === MATCHER);
-  const service = existing?.defaultService ?? map.defaultService;
-  if (!service) {
-    throw new Error(`URL map ${URL_MAP} has no defaultService for ${HOST}`);
-  }
-  const rule = {
-    priority: 1,
-    matchRules: [{ fullPathMatch: FLAKE_PATH }],
-    service,
-    routeAction: { urlRewrite: { pathPrefixRewrite: `/${version}/flake.tar.gz` } },
-    headerAction: {
-      responseHeadersToAdd: [
-        {
-          headerName: "Link",
-          headerValue: `<https://${HOST}/${version}/flake.tar.gz>; rel="immutable"`,
-          replace: true,
-        },
-      ],
+/**
+ * Packages the release bundles, flake tarball, SHA256SUMS, meta/latest, and
+ * install.sh, signs SHA256SUMS with minisign, and verifies the signed tree.
+ * Exported for unit testing.
+ */
+export function stageAndSignRelease({
+  workDir,
+  version,
+  x64Bin,
+  arm64Bin,
+  systemdDir,
+  flakeDir,
+  installTemplate,
+  publicKeyPath,
+  secretKeyPath,
+  password,
+  verifierBin,
+  releaseScript,
+}) {
+  const bundleX64 = buildBundle(workDir, x64Bin, systemdDir, version, "x64");
+  const bundleArm64 = buildBundle(workDir, arm64Bin, systemdDir, version, "arm64");
+  const flakeGz = buildFlakeTarball(workDir, flakeDir, version, {
+    x64: bundleX64,
+    arm64: bundleArm64,
+  });
+
+  const builtTree = join(workDir, "built");
+  const verDir = join(builtTree, version);
+  mkdirSync(verDir, { recursive: true });
+  mkdirSync(join(builtTree, "meta"), { recursive: true });
+
+  const files = [
+    `dassie-${version}-linux-arm64.tar.gz`,
+    `dassie-${version}-linux-x64.tar.gz`,
+    "flake.tar.gz",
+  ];
+  copyFileSync(bundleArm64, join(verDir, files[0]));
+  copyFileSync(bundleX64, join(verDir, files[1]));
+  copyFileSync(flakeGz, join(verDir, files[2]));
+
+  const sumsLines = files.map((f) => `${sha256Hex(readFileSync(join(verDir, f)))}  ${f}`);
+  writeFileSync(join(verDir, "SHA256SUMS"), `${sumsLines.join("\n")}\n`);
+  // `dassie-release verify` and `scripts/release.ts` require meta/latest with no trailing newline.
+  writeFileSync(join(builtTree, "meta", "latest"), version);
+
+  const pubKeyLine = readFileSync(publicKeyPath, "utf8").split("\n")[1]?.trim();
+  if (!pubKeyLine) throw new Error(`${publicKeyPath} missing key line`);
+  const installScript = readFileSync(installTemplate, "utf8")
+    .replaceAll("@RELEASE_KEY@", pubKeyLine);
+  writeFileSync(join(builtTree, "install.sh"), installScript, { mode: 0o755 });
+
+  const signedTree = join(workDir, "signed");
+  execFileSync(
+    process.execPath,
+    [
+      releaseScript,
+      builtTree,
+      signedTree,
+      "--secret-key",
+      secretKeyPath,
+      "--public-key",
+      publicKeyPath,
+      "--verifier",
+      verifierBin,
+      "--version",
+      version,
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ...(password !== null && password !== undefined ? { MINISIGN_PASSWORD: password } : {}),
+      },
     },
-  };
-  const nextMatchers = existing
-    ? pathMatchers.map((m) => (m.name === MATCHER ? { ...m, routeRules: [rule] } : m))
-    : [...pathMatchers, { name: MATCHER, defaultService: service, routeRules: [rule] }];
-  const hasHostRule = hostRules.some((r) => r.pathMatcher === MATCHER);
-  const nextHostRules = hasHostRule
-    ? hostRules
-    : [...hostRules, { hosts: [HOST], pathMatcher: MATCHER }];
-  return { ...map, hostRules: nextHostRules, pathMatchers: nextMatchers };
+  );
+  return { signedTree, files };
 }
 
-async function updateFlakeLatestRoute(token, version) {
+async function updateFlakeLatestRoute(token, shareDir, version) {
+  const { routeFlake, routes, SCHEME } = await import(join(shareDir, "flake-latest.ts"));
   const base = `https://compute.googleapis.com/compute/v1/projects/${PROJECT}/global/urlMaps/${URL_MAP}`;
   for (let attempt = 0; attempt < 3; attempt++) {
     const getRes = await fetch(base, { headers: { Authorization: `Bearer ${token}` } });
@@ -238,18 +297,36 @@ async function updateFlakeLatestRoute(token, version) {
       throw new Error(`Compute GET urlMap: ${getRes.status} ${await getRes.text()}`);
     }
     const current = await getRes.json();
+    if (routes(current, version)) return;
     const updated = routeFlake(current, version);
+
+    // Validate against EXTERNAL_MANAGED before patching, matching scripts/flake-latest.ts.
+    const valRes = await fetch(`${base}/validate`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        resource: updated,
+        loadBalancingSchemes: [SCHEME],
+      }),
+    });
+    if (!valRes.ok) {
+      throw new Error(`Compute validate urlMap: ${valRes.status} ${await valRes.text()}`);
+    }
+    const valData = await valRes.json();
+    if (!valData?.result?.loadSucceeded) {
+      throw new Error(`Compute validate urlMap rejected map: ${JSON.stringify(valData)}`);
+    }
+
     const patchRes = await fetch(base, {
       method: "PATCH",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        fingerprint: current.fingerprint,
-        hostRules: updated.hostRules,
-        pathMatchers: updated.pathMatchers,
-      }),
+      body: JSON.stringify(updated),
     });
     if (patchRes.status === 412) continue;
     if (!patchRes.ok) {
@@ -287,17 +364,27 @@ async function main() {
   }
 
   if (mode === "plan") {
-    console.log(`dassie-release plan: would package, minisign, verify, and publish to gs://${BUCKET}`);
-    console.log(`  x64 binary:   ${join(shareDir, "built", "dassie-x64")}`);
-    console.log(`  arm64 binary: ${join(shareDir, "built", "dassie-arm64")}`);
-    console.log(`  verifier:     ${join(shareDir, "built", "dassie-release")}`);
-    console.log(`  public key:   ${join(shareDir, "minisign.pub")}`);
+    console.log(
+      `dassie-release plan: would verify binary version == DEPLOY_VERSION, package, minisign, verify, publish to gs://${BUCKET}, and route https://${HOST}${FLAKE_PATH}`,
+    );
     return;
   }
 
   const version = (process.env.DEPLOY_VERSION || "").trim();
   if (!SEMVER_RE.test(version)) {
     throw new Error(`DEPLOY_VERSION must be SemVer X.Y.Z, got ${JSON.stringify(version)}`);
+  }
+
+  const x64Bin = join(shareDir, "built", "dassie-x64");
+  const arm64Bin = join(shareDir, "built", "dassie-arm64");
+  const verifierBin = join(shareDir, "built", "dassie-release");
+
+  // Fail closed before reading the signing key if DEPLOY_VERSION disagrees with the compiled binary.
+  const builtVersion = execFileSync(x64Bin, ["--version"], { encoding: "utf8" }).trim();
+  if (builtVersion !== `dassie ${version}`) {
+    throw new Error(
+      `DEPLOY_VERSION ${version} does not match compiled binary (${builtVersion}); bump Cargo.toml version first`,
+    );
   }
 
   const token = await metadataToken();
@@ -309,75 +396,20 @@ async function main() {
     const keyPath = join(workDir, "minisign.key");
     writeFileSync(keyPath, secretKey.endsWith("\n") ? secretKey : `${secretKey}\n`, { mode: 0o600 });
 
-    const bundleX64 = buildBundle(
+    const { signedTree, files } = stageAndSignRelease({
       workDir,
-      join(shareDir, "built", "dassie-x64"),
-      join(shareDir, "systemd"),
       version,
-      "x64",
-    );
-    const bundleArm64 = buildBundle(
-      workDir,
-      join(shareDir, "built", "dassie-arm64"),
-      join(shareDir, "systemd"),
-      version,
-      "arm64",
-    );
-    const flakeGz = buildFlakeTarball(
-      workDir,
-      join(shareDir, "flake"),
-      version,
-      { x64: bundleX64, arm64: bundleArm64 },
-    );
-
-    const builtTree = join(workDir, "built");
-    const verDir = join(builtTree, version);
-    mkdirSync(verDir, { recursive: true });
-    mkdirSync(join(builtTree, "meta"), { recursive: true });
-
-    const files = [
-      `dassie-${version}-linux-arm64.tar.gz`,
-      `dassie-${version}-linux-x64.tar.gz`,
-      "flake.tar.gz",
-    ];
-    copyFileSync(bundleArm64, join(verDir, files[0]));
-    copyFileSync(bundleX64, join(verDir, files[1]));
-    copyFileSync(flakeGz, join(verDir, files[2]));
-
-    const sumsLines = files.map((f) => `${sha256Hex(readFileSync(join(verDir, f)))}  ${f}`);
-    writeFileSync(join(verDir, "SHA256SUMS"), `${sumsLines.join("\n")}\n`);
-    writeFileSync(join(builtTree, "meta", "latest"), `${version}\n`);
-
-    const pubKeyLine = readFileSync(join(shareDir, "minisign.pub"), "utf8").split("\n")[1]?.trim();
-    if (!pubKeyLine) throw new Error("minisign.pub missing key line");
-    const installScript = readFileSync(join(shareDir, "install.sh"), "utf8")
-      .replaceAll("@RELEASE_KEY@", pubKeyLine);
-    writeFileSync(join(builtTree, "install.sh"), installScript, { mode: 0o755 });
-
-    const signedTree = join(workDir, "signed");
-    execFileSync(
-      process.execPath,
-      [
-        join(shareDir, "release.ts"),
-        builtTree,
-        signedTree,
-        "--secret-key",
-        keyPath,
-        "--public-key",
-        join(shareDir, "minisign.pub"),
-        "--verifier",
-        join(shareDir, "built", "dassie-release"),
-        "--version",
-        version,
-      ],
-      {
-        stdio: "inherit",
-        env: {
-          ...process.env,
-          ...(password !== null ? { MINISIGN_PASSWORD: password } : {}),
-        },
-      },
-    );
+      x64Bin,
+      arm64Bin,
+      systemdDir: join(shareDir, "systemd"),
+      flakeDir: join(shareDir, "flake"),
+      installTemplate: join(shareDir, "install.sh"),
+      publicKeyPath: join(shareDir, "minisign.pub"),
+      secretKeyPath: keyPath,
+      password,
+      verifierBin,
+      releaseScript: join(shareDir, "release.ts"),
+    });
 
     const uploadFiles = [...files, "SHA256SUMS", "SHA256SUMS.minisig"];
     for (const f of uploadFiles) {
@@ -393,9 +425,7 @@ async function main() {
     const current = currentBuf ? currentBuf.toString("utf8").trim() : "";
     if (current && current !== version) {
       try {
-        execFileSync(join(shareDir, "built", "dassie-release"), ["supersedes", version, current], {
-          stdio: "inherit",
-        });
+        execFileSync(verifierBin, ["supersedes", version, current], { stdio: "inherit" });
       } catch (err) {
         if (err && typeof err === "object" && "status" in err && err.status === 1) {
           console.log(`meta/latest names ${current}, newer than ${version}: leaving meta/latest unchanged`);
@@ -417,7 +447,7 @@ async function main() {
     });
 
     if (BUCKET === HOST) {
-      await updateFlakeLatestRoute(token, version);
+      await updateFlakeLatestRoute(token, shareDir, version);
       console.log(`routed https://${HOST}${FLAKE_PATH} -> /${version}/flake.tar.gz`);
     }
     console.log(`published dassie ${version} to gs://${BUCKET}`);
@@ -426,4 +456,6 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await main();
+}

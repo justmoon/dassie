@@ -3,7 +3,7 @@
 // In `plan` mode: prints the site file count and target bucket (`gs://dassie-website`).
 // In `apply` mode:
 //   1. Obtains a GCP OAuth2 access token from the GKE Workload Identity
-//      metadata server (`dassie-website@dassie-390023.iam.gserviceaccount.com`).
+//      metadata server (`website-deploy@dassie-390023.iam.gserviceaccount.com`).
 //   2. Lists existing objects in `gs://dassie-website` with their MD5 hashes.
 //   3. Uploads `assets/**` first with `Cache-Control: public, max-age=31536000, immutable`
 //      (skipping objects whose MD5 already matches), then non-asset pages with
@@ -181,7 +181,9 @@ async function main() {
   }
   console.log(`gs://${BUCKET}: uploaded ${uploaded}, unchanged ${skipped}, deleted ${deleted}`);
 
-  execFileSync("sh", [join(shareDir, "check.sh"), SITE_URL], { stdio: "inherit" });
+  execFileSync("bash", [join(shareDir, "scripts", "website", "check.sh"), SITE_URL], {
+    stdio: "inherit",
+  });
 }
 
 await main();

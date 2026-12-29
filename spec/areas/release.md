@@ -2,7 +2,7 @@
 
 How Dassie is built, signed, published, installed and updated. A release is one static binary per platform with the wallet built in, packed in bundles whose sums are signed with the release key; the installer and the updater trust nothing they cannot verify with that key.
 
-**Paths:** `crates/dassie-release/`, `crates/dassie-cli/src/update.rs`, `crates/dassie-cli/build.rs`, `resources/` (`minisign.pub`, `systemd/`, `installer/install.sh`), `nix/release.nix`, `nix/pnpm.nix`, `nix/flake/`, `nix/deploy/`, `nix/vbuild/deploy-effects.json`, `scripts/release.ts`, `scripts/flake-latest.ts`, `scripts/flake-latest/`
+**Paths:** `crates/dassie-release/`, `crates/dassie-cli/src/update.rs`, `crates/dassie-cli/build.rs`, `resources/` (`minisign.pub`, `systemd/`, `installer/install.sh`), `nix/release.nix`, `nix/pnpm.nix`, `nix/flake/`, `scripts/release.ts`, `scripts/flake-latest.ts`, `scripts/flake-latest/`, `.github/workflows/release.yml`
 **Read with:** [Node](node.md), [Testing](testing.md)
 
 ## Versions
@@ -51,14 +51,14 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 ## Publishing
 
-Vorstand Deploy's manual release effect (`effects.x86_64-linux.dassie-release` in `BUILD.toml` / `nix/vbuild/deploy-effects.json`, implemented by `nix/deploy/release-effect.mjs`), triggered manually in Vorstand Code with a SemVer `DEPLOY_VERSION`. Nothing else is published.
+`.github/workflows/release.yml`, for every tag `v<version>`, whose version must be the tag's. Nothing else is published.
 
-- **Nothing is signed until all `checks.x86_64-linux` gates pass** on the target commit on `main`.
+- **Nothing is signed until the install tests pass** on every distribution ([Tests](#tests)); signing is the last job, the only one in the `Release` environment.
 - **What is signed is verified before it is uploaded,** with `dassie-release verify`, the code the updater trusts, against `resources/minisign.pub`. So a release signed with another key, or in a way the updater refuses, never reaches the mirror.
-- **A version's files are immutable once published.** Each upload uses GCS `ifGenerationMatch=0`, and on 412 AlreadyExists reads the existing object back and verifies byte-for-byte equality, so a rerun completes an interrupted publish and refuses to overwrite a file published with other bytes. The signature goes last.
+- **A version's files are immutable once published.** Each upload is read back and must be the signed tree's bytes, so a rerun completes an interrupted publish and refuses to overwrite a file published with other bytes. The signature goes last.
 - **`meta/latest` moves last and never backwards:** it names the new version only once the version's files are all up, and only if `dassie-release supersedes` says it supersedes the published one.
-- **`/flake/latest.tar.gz` follows `meta/latest`** ([NixOS](#nixos)): once `meta/latest` names the release, `nix/deploy/release-effect.mjs` points the route at its flake via the Compute API URL map patch (fingerprint-checked).
-- The release effect does not consult the simulation campaign; that check is [not built](../roadmap.md#continuous-simulation).
+- **`/flake/latest.tar.gz` follows `meta/latest`** ([NixOS](#nixos)): once `meta/latest` names the release, `scripts/flake-latest.ts` points the route at its flake. The rewrite and the `Link` header change together, in one update of the URL map, validated for the load balancer's scheme and refused if the map changed since it was read.
+- The workflow does not consult the simulation campaign; that check is [not built](../roadmap.md#continuous-simulation).
 
 ## Install layout
 
