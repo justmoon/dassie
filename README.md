@@ -85,7 +85,7 @@ Peers settle over a settlement hub they share: the credit each extends the other
 | `nix/release.nix` | The release builds: the wallet, static binaries for x64 and arm64, their bundles, the mirror tree, and the install tests' releases |
 | `resources` | What a release ships beside the binary: the systemd units (the node, its sockets and the daily updater) and `install.sh`, and the release key (`minisign.pub`) |
 | `scripts/build-wasm.ts` | Builds the WASM modules and their bindings (`node --run build:wasm`) |
-| `scripts/release.ts` | Signs a built release for the mirror and checks it with `dassie-release verify`, as the release workflow does |
+| `scripts/release.ts` | Signs a built release for the mirror and checks it with `dassie-release verify`, as the `dassie-release` deploy effect does |
 | `proto/dassie/owner/v1` | The RPC contract between the node and its owner's clients |
 | `proto/dassie/dev/v1` | The dev environment's control channel, between the dev server and its dashboard |
 | `apps/wallet` | The wallet (Solid 2), embedded in the binary: every page of the original, with live data, plus grants and consent for Open Payments |
@@ -162,7 +162,7 @@ Releases are built by Nix on x86_64 Linux ([the build](spec/areas/release.md#the
 - `nix build .#dassie-x64` (or just `nix build`) or `.#dassie-arm64` makes a static binary with the wallet built in;
 - `nix build .#release` makes the tree a release uploads to the mirror, with its flake for NixOS, without its signature.
 
-The wallet's build fetches its packages one by one with the hashes in `pnpm-lock.yaml`, so a change to the lockfile needs no hash updated by hand. For every tag `v<version>`, the release workflow runs the install tests on each distribution, boots the NixOS module in a VM (`nix build .#nixos-test`) and checks the static binaries (`nix build .#static-binaries`), then signs and publishes the release. CI on pull requests and `main` runs neither.
+The wallet's build fetches its packages one by one with the hashes in `pnpm-lock.yaml`, so a change to the lockfile needs no hash updated by hand. Official releases are built natively in `vbuild` CAS (`release-binaries` and `effect:dassie-release` in `BUILD.toml`) and published via the manual `dassie-release` Vorstand Deploy effect from Vorstand Code. The Docker multi-distro install tests (`tests/e2e/install_test.ts`) and KVM NixOS VM test (`nix build .#nixos-test`) are run locally on demand and do not run in CI or before signing.
 
 ## The dev environment
 

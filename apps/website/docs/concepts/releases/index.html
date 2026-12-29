@@ -42,15 +42,16 @@
           install script. Nothing else is trusted.
         </li>
         <li>
-          <strong>The secret key</strong> lives only in the release workflow
-          on GitHub, which only a version tag can run. It is never on a
-          developer's machine or in ordinary CI.
+          <strong>The secret key</strong> lives in GCP Secret Manager and is
+          readable only by the manual release publisher during a release run
+          from <code>main</code>. It is never on a developer's machine or in
+          ordinary CI.
         </li>
         <li>
-          <strong>Nothing is signed untested.</strong> The workflow signs a
-          release only after the install tests pass on every Linux
-          distribution it tests, and checks its own signature, with the code
-          the updater uses, before it uploads anything.
+          <strong>Verified before upload.</strong> A release can be requested
+          only for a commit on <code>main</code> whose CI gates passed, and the
+          publisher checks its own signature with the code the updater uses
+          (<code>dassie-release verify</code>) before uploading anything.
         </li>
         <li>
           <strong>Published files never change.</strong> Once a version is

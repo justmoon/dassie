@@ -12,7 +12,7 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 - **A release** is the workspace's `major.minor.patch` (`[workspace.package]` in `Cargo.toml`, which every crate takes). There is one channel: `meta/latest` names the newest release.
 - **Only that shape parses,** strictly and bounded, because a version names a directory on the mirror and in `/opt/dassie`.
 - **The updater and the installer move on their own only to a later release** (`Version::supersedes` in the updater, the same rule with `sort -V` in the installer). `meta/latest` is not signed, so it never decides the direction: a mirror cannot take a node back. Only the owner can, by naming a version.
-- **No pre-releases.** Every published version is signed by the release workflow on a tag, so a build of every change to `main` could not be signed; pre-releases, if wanted, are [not built](../roadmap.md#smaller-open-points).
+- **No pre-releases.** Every published version is signed by the manual `dassie-release` Vorstand Deploy effect when a repository owner requests a release, so a build of every change to `main` is never signed; pre-releases, if wanted, are [not built](../roadmap.md#smaller-open-points).
 
 ## Trust
 
@@ -22,7 +22,7 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 - `crates/dassie-cli/build.rs` compiles it into the binary. A key that is missing or does not parse fails the build, so no binary is built that could never update. The cargo feature `test-key` compiles in `testdata/release`'s key instead, for tests; no release has it.
 - The release build writes it into `install.sh`, which every release publishes; the script as the repository holds it, without a key, stops.
-- Its secret half lives only in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by the `dassie-release` manual deploy effect's service account during `apply` runs. It is never on a developer's machine or in CI.
+- Its secret half lives in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by the `dassie-release` manual deploy effect's service account (`dassie-release@dassie-390023.iam.gserviceaccount.com`) during `apply` runs. It is never on a developer's machine or in CI. (GitHub's legacy `Release` environment copy of the secret and its GitHub OIDC trust are retained until the first Vorstand Deploy release succeeds, then removed.)
 
 **What is not trusted:** the mirror, its HTTPS certificate and `meta/latest`. A mirror can withhold a release or offer an old one; it cannot make a node install anything the key did not sign for that version, nor move it backwards.
 
@@ -34,13 +34,13 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 ## The build
 
-`nix/release.nix`, on x86_64-linux ([build-system](../decisions/build-system.md)): `nix build .#release` makes the unsigned mirror tree.
+`BUILD.toml` (`release-binaries` and `effect:dassie-release` on `x86_64-linux`, [build-system](../decisions/build-system.md)); locally, `nix build .#release` (`nix/release.nix`) also builds an unsigned mirror tree.
 
-- **The wallet** is built in the Nix sandbox, offline, from npm packages fetched one by one with the integrity `pnpm-lock.yaml` records (`nix/pnpm.nix`, [node-and-pnpm](../decisions/node-and-pnpm.md)), so a change to the lockfile needs no hash updated by hand.
+- **The wallet** is built in the offline `vbuild` CAS sandbox (and in the Nix sandbox locally) from npm packages verified against the integrity hashes `pnpm-lock.yaml` records ([node-and-pnpm](../decisions/node-and-pnpm.md)), so a change to the lockfile needs no hash updated by hand.
 - **The binaries** are statically linked against musl, for x86_64 and, cross-compiled, aarch64.
 - **The archives are deterministic:** sorted, with fixed times and owners, so the same binaries give the same bytes.
-- **A release is built once,** on the Vorstand Nix cloud, and what that build made is what is signed. Nothing builds it a second time to compare, so whether the binaries come out byte for byte the same on another builder is untested, and the signature vouches for what the one builder and its cache produced. Checking that by building again is [not built](../roadmap.md#rebuilding-releases).
-- **`static-binaries`** checks that both binaries are static and pass `verify-install`, the arm64 one under qemu.
+- **A release is built once,** in `vbuild` CAS on the Kata NXV CI stack, and `effect:dassie-release` packs, signs and publishes what `release-binaries` built. Nothing builds it a second time to compare, so whether the binaries come out byte for byte the same on another builder is untested, and the signature vouches for what the one builder and its cache produced. Checking that by building again is [not built](../roadmap.md#rebuilding-releases).
+- **`release-binaries`** checks via `readelf` that both x64 and arm64 binaries are statically linked (no `INTERP`/`DYNAMIC`) and runs `--version` and `verify-install` on the x64 binary; `nix build .#static-binaries` remains available locally to also run the arm64 binary under qemu.
 
 ## The mirror
 
@@ -51,14 +51,14 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 ## Publishing
 
-The manual `dassie-release` Vorstand Deploy effect (`nix/deploy/release-effect.mjs`, triggered from Vorstand Code's Manual releases page), whose `DEPLOY_VERSION` must match the compiled `dassie-x64 --version`. Nothing else is published.
+The manual `dassie-release` Vorstand Deploy effect (`nix/deploy/release-effect.mjs`), triggered from Vorstand Code's Manual releases page by a repository owner. Vorstand Deploy enforces that the requested commit is on `main` at or after the last applied commit, that all CI gates (`checks.x86_64-linux.*` and `effects.x86_64-linux.*`) passed on it, and that `effect:dassie-release` built; the effect itself refuses to read Secret Manager or sign unless `DEPLOY_VERSION` matches the compiled `dassie-x64 --version`. The owner creates and pushes the `v<version>` git tag when cutting a release (the effect neither requires nor creates git tags). Nothing else is published.
 
-- **Nothing is signed until CI gates pass** (including `release-binaries`'s static `readelf` and smoke checks, and `release-effect-test`); the signing key lives only in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by `dassie-release@dassie-390023.iam.gserviceaccount.com` via GKE Workload Identity during `apply` runs.
+- **Signing gates:** CI gates must pass (including `crates/dassie-cli/tests/update.rs` and `release-effect-test`), and `release-binaries` checks static linking (`readelf`) on x64 and arm64 and runs x64 smoke checks. The Docker multi-distro install tests and KVM NixOS VM test are not run automatically before signing (Kata microVMs have no Docker or nested KVM) and remain local on-demand checks ([Tests](#tests)). The signing key lives in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by `dassie-release@dassie-390023.iam.gserviceaccount.com` via GKE Workload Identity during `apply` runs.
 - **What is signed is verified before it is uploaded,** with `dassie-release verify`, the code the updater trusts, against `resources/minisign.pub`. So a release signed with another key, or in a way the updater refuses, never reaches the mirror.
-- **A version's files are immutable once published.** Each upload is read back and must be the signed tree's bytes, so a rerun completes an interrupted publish and refuses to overwrite a file published with other bytes. The signature goes last.
+- **A version's files are immutable once published.** Each object is uploaded with `ifGenerationMatch=0`; if it already exists (`412`), the publisher reads it back and verifies its bytes match the signed tree, so a rerun completes an interrupted publish and refuses to overwrite a file published with other bytes. The signature goes last.
 - **`meta/latest` moves last and never backwards:** it names the new version only once the version's files are all up, and only if `dassie-release supersedes` says it supersedes the published one.
 - **`/flake/latest.tar.gz` follows `meta/latest`** ([NixOS](#nixos)): once `meta/latest` names the release, `scripts/flake-latest.ts` points the route at its flake. The rewrite and the `Link` header change together, in one update of the URL map, validated for the load balancer's scheme and refused if the map changed since it was read.
-- The workflow does not consult the simulation campaign; that check is [not built](../roadmap.md#continuous-simulation).
+- The release effect does not consult the simulation campaign; that check is [not built](../roadmap.md#continuous-simulation).
 
 ## Install layout
 
@@ -112,7 +112,7 @@ If the node does not come up after the switch, the update disables and removes t
 
 `nix/flake/`, published as `<version>/flake.tar.gz` ([nix-flake-on-the-mirror](../decisions/nix-flake-on-the-mirror.md)). An owner points a flake input at it, or at `https://get.dassie.land/flake/latest.tar.gz` to follow releases, and enables `services.dassie`.
 
-- **`/flake/latest.tar.gz` locks as the version it names.** The mirror's load balancer serves it as the newest release's flake, with `Link: <https://get.dassie.land/<version>/flake.tar.gz>; rel="immutable"`, which Nix locks in its place, so a lock stays good when the release after it is out. The header needs the load balancer's `EXTERNAL_MANAGED` scheme, and the backend must stay without Cloud CDN, which would keep the old flake under the same URL. The release workflow moves it ([Publishing](#publishing)).
+- **`/flake/latest.tar.gz` locks as the version it names.** The mirror's load balancer serves it as the newest release's flake, with `Link: <https://get.dassie.land/<version>/flake.tar.gz>; rel="immutable"`, which Nix locks in its place, so a lock stays good when the release after it is out. The header needs the load balancer's `EXTERNAL_MANAGED` scheme, and the backend must stay without Cloud CDN, which would keep the old flake under the same URL. The `dassie-release` deploy effect moves it ([Publishing](#publishing)).
 
 - **The package is the release's own bundle,** fetched by the sum `SHA256SUMS` lists, which `nix build .#release` writes into the flake's `release.json`. Nothing is compiled or patched.
 - **The units are the bundle's,** with `ExecStart` naming the package's binary, enabled as `install.sh` enables them. The module sets environment variables and opens the firewall in drop-ins, and makes the group `dassie-users`. The socket units keep their names, which the node takes its sockets by ([Node](node.md#runtimes)).
@@ -123,9 +123,9 @@ If the node does not come up after the switch, the update disables and removes t
 
 - `crates/dassie-cli/tests/update.rs` runs the updater against a TLS mirror signed with the test key, including tampered and mis-signed releases.
 - The store's tests check the copy before a migration, and when a rollback puts it back.
-- `tests/e2e/install_test.ts` installs, updates, rolls back, passes over the version it rolled back, uninstalls, and installs without units (`--no-service`) on several distributions against `nix build .#install-test-mirror`, whose newest release's node fails to start on purpose, so the rollback runs for real ([Testing](testing.md#installer-and-updater)). It runs in the release workflow before signing, not in CI.
-- `scripts/release_test.ts` tests the signing script, and `scripts/flake-latest_test.ts` the change of the URL map that routes the flake; the installer's ShellCheck runs with `nix flake check`.
-- `nixos-units`, with `nix flake check`, builds the units a NixOS system with the module would have, around a stand-in binary. `nixos-test` boots the module in a VM with the install tests' 1.0.0, and checks that the node answers, that only root and `dassie-users` reach its IPC socket, and that there is no updater. It needs KVM, so it runs in the release workflow before signing.
+- `tests/e2e/install_test.ts` installs, updates, rolls back, passes over the version it rolled back, uninstalls, and installs without units (`--no-service`) on several distributions against `nix build .#install-test-mirror`, whose newest release's node fails to start on purpose, so the rollback runs for real ([Testing](testing.md#installer-and-updater)). It requires privileged Docker containers, so it is run locally on demand and does not run in CI or before signing.
+- `scripts/release_test.ts` tests the signing script, `scripts/flake-latest_test.ts` tests the change of the URL map that routes the flake, and `nix/deploy/release-effect_test.mjs` (`release-effect-test` in `BUILD.toml`) tests staging, gzip packing, signing, and `dassie-release verify` end to end; the installer's ShellCheck runs with `nix flake check`.
+- `nixos-units`, with `nix flake check`, builds the units a NixOS system with the module would have, around a stand-in binary. `nixos-test` boots the module in a VM with the install tests' 1.0.0, and checks that the node answers, that only root and `dassie-users` reach its IPC socket, and that there is no updater. It needs KVM, so it is run locally on demand and does not run in CI or before signing.
 
 ## Decisions
 
