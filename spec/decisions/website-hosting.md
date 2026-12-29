@@ -13,7 +13,7 @@
 
 - **Hosting:** a bucket of its own, `dassie-website`, served by the mirror's load balancer: one host rule sends `dassie.land` to it, another redirects `www.dassie.land` to `dassie.land`. Cloud CDN caches by the objects' own `Cache-Control`.
 - **Headers:** `apps/website/headers.json` lists the headers every response gets, and is the only list of them. `scripts/website/provision.sh` puts them on the backend bucket; the browser test serves the site with them; and the deploy checks that the live site sends them.
-- **Publishing:** `.github/workflows/website.yml` builds the flake's `website` package from `main` on the Nix cloud (from the same sources CI tests via `website-dist`), fetches it from the cloud's cache, and `scripts/website/deploy.sh` copies it into the bucket: assets first, cached for good, then the pages, which are revalidated on every load, then it deletes what the build no longer has.
+- **Publishing:** Vorstand Deploy's `dassie-website` effect (`nix/deploy/website-effect.mjs`) publishes the `website-dist` build from `main` directly into `gs://dassie-website`: assets first, cached for good, then the pages, which are revalidated on every load, then deletes what the build no longer has, and runs `scripts/website/check.sh` against the live site.
 - **DNS:** the `dassie.land` zone is in Cloud DNS, with DNSSEC, next to the project's other zones.
 
 ## Accepted
