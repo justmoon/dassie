@@ -149,7 +149,10 @@ async function watched(): Promise<string[]> {
     effects?: Record<string, { watch_prefixes?: string[] }>;
   };
   const prefixes = manifest.effects?.["dassie-website"]?.watch_prefixes;
-  assert(prefixes && prefixes.length > 0, "deploy-effects.json dassie-website has no watch_prefixes");
+  assert(
+    prefixes && prefixes.length > 0,
+    "deploy-effects.json dassie-website has no watch_prefixes",
+  );
   return prefixes.map((p) => p.replace(/\/$/, ""));
 }
 
@@ -274,6 +277,9 @@ async function sitePackages(): Promise<Set<string>> {
 test("the website deploy effect watches every crate and package the site is built from", async () => {
   const paths = await watched();
   for (const dir of [...await wasmCrates(), ...await sitePackages()]) {
-    assert(paths.includes(dir), `deploy-effects.json dassie-website does not watch ${dir}`);
+    assert(
+      paths.includes(dir),
+      `deploy-effects.json dassie-website does not watch ${dir}`,
+    );
   }
 });
