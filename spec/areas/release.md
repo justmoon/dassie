@@ -2,7 +2,7 @@
 
 How Dassie is built, signed, published, installed and updated. A release is one static binary per platform with the wallet built in, packed in bundles whose sums are signed with the release key; the installer and the updater trust nothing they cannot verify with that key.
 
-**Paths:** `crates/dassie-release/`, `crates/dassie-cli/src/update.rs`, `crates/dassie-cli/build.rs`, `resources/` (`minisign.pub`, `systemd/`, `installer/install.sh`), `nix/release.nix`, `nix/pnpm.nix`, `nix/flake/`, `scripts/release.ts`, `scripts/flake-latest.ts`, `scripts/flake-latest/`, `.github/workflows/release.yml`
+**Paths:** `crates/dassie-release/`, `crates/dassie-cli/src/update.rs`, `crates/dassie-cli/build.rs`, `resources/` (`minisign.pub`, `systemd/`, `installer/install.sh`), `nix/release.nix`, `nix/pnpm.nix`, `nix/flake/`, `nix/deploy/`, `scripts/release.ts`, `scripts/flake-latest.ts`, `scripts/flake-latest/`
 **Read with:** [Node](node.md), [Testing](testing.md)
 
 ## Versions
@@ -22,7 +22,7 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 - `crates/dassie-cli/build.rs` compiles it into the binary. A key that is missing or does not parse fails the build, so no binary is built that could never update. The cargo feature `test-key` compiles in `testdata/release`'s key instead, for tests; no release has it.
 - The release build writes it into `install.sh`, which every release publishes; the script as the repository holds it, without a key, stops.
-- Its secret half lives only in the repository's `Release` environment, which only `v*` tags may use. It is never on a developer's machine or in CI.
+- Its secret half lives only in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by the `dassie-release` manual deploy effect's service account during `apply` runs. It is never on a developer's machine or in CI.
 
 **What is not trusted:** the mirror, its HTTPS certificate and `meta/latest`. A mirror can withhold a release or offer an old one; it cannot make a node install anything the key did not sign for that version, nor move it backwards.
 
@@ -51,9 +51,9 @@ How Dassie is built, signed, published, installed and updated. A release is one 
 
 ## Publishing
 
-`.github/workflows/release.yml`, for every tag `v<version>`, whose version must be the tag's. Nothing else is published.
+The manual `dassie-release` Vorstand Deploy effect (`nix/deploy/release-effect.mjs`, triggered from Vorstand Code's Manual releases page), whose `DEPLOY_VERSION` must match the compiled `dassie-x64 --version`. Nothing else is published.
 
-- **Nothing is signed until the install tests pass** on every distribution ([Tests](#tests)); signing is the last job, the only one in the `Release` environment.
+- **Nothing is signed until CI gates pass** (including `release-binaries`'s static `readelf` and smoke checks, and `release-effect-test`); the signing key lives only in GCP Secret Manager (`dassie-minisign-secret-key` in `dassie-390023`), readable only by `dassie-release@dassie-390023.iam.gserviceaccount.com` via GKE Workload Identity during `apply` runs.
 - **What is signed is verified before it is uploaded,** with `dassie-release verify`, the code the updater trusts, against `resources/minisign.pub`. So a release signed with another key, or in a way the updater refuses, never reaches the mirror.
 - **A version's files are immutable once published.** Each upload is read back and must be the signed tree's bytes, so a rerun completes an interrupted publish and refuses to overwrite a file published with other bytes. The signature goes last.
 - **`meta/latest` moves last and never backwards:** it names the new version only once the version's files are all up, and only if `dassie-release supersedes` says it supersedes the published one.
