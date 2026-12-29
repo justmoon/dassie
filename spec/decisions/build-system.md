@@ -4,7 +4,7 @@
 
 ## Decision
 
-Follow Vorstand: `vbuild` CAS (`BUILD.toml`, `nix/toolchains/`, `nix/vbuild/`) for CI on Vorstand Code (`NXV CI`), a Nix flake (`flake.nix`) for release builds, desktop packaging and dev shells, and plain `cargo` and `node --run` locally. The release binaries are cross-compiled from one Linux builder with musl, and the wallet is built in the sandbox from the lockfile's hashes.
+Follow Vorstand: `vbuild` CAS (`BUILD.toml`, `nix/toolchains/`, `nix/vbuild/`, `nix/deploy/`) for CI and Vorstand Deploy effects (`dassie-website`, `dassie-release`) on Vorstand Code (`NXV CI`), a Nix flake (`flake.nix`) for local release builds, desktop packaging and dev shells, and plain `cargo` and `node --run` locally. The release binaries are cross-compiled from one Linux builder with musl, and the wallet is built in the sandbox from the lockfile's hashes.
 
 **Why `vbuild` for CI:** Running Dassie's CI natively in `vbuild` CAS on Vorstand Code avoids per-commit Nix flake evaluation, evaluates only the changed action graph from `Cargo.toml` and `BUILD.toml`, shares per-crate `rustc` compilation across commits and pull requests via CAS, and isolates each action in a hermetic Kata microVM with integrity-verified CAS mounts for `Cargo.lock` and `pnpm-lock.yaml` (downloading strictly from allowlisted hosts and checking every SHA-512/SHA-256 digest before mounting read-only).
 

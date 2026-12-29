@@ -184,9 +184,10 @@
         </li>
         <li>
           <strong>The install tests</strong> run the installer and the
-          updater on several Linux distributions in containers. They run in
-          the release workflow, before a release is signed, and not on pull
-          requests; the repository's README shows how to run them yourself.
+          updater on several Linux distributions in containers. They need
+          privileged Docker containers, so they are run locally on demand
+          rather than in CI; the repository's README shows how to run them
+          yourself.
         </li>
       </ul>
       <p>

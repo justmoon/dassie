@@ -120,8 +120,9 @@ RWQyFJT+UgaWXQaBu5IkTRgPZjjYDNcCm4Sl6Wci0znLMDI0mJEoN3h2</code></pre>
 Updates are verified with release key 5D960652FE941432.
 Success! Dassie appears to be installed correctly.</span></code></pre>
       <p>
-        The secret half is used only by the release workflow, for a version
-        tag, and is never on a developer's machine or in CI.
+        The secret half is stored in GCP Secret Manager and used only by the
+        manual release publisher for a commit on <code>main</code> whose CI
+        gates passed; it is never on a developer's machine or in CI.
       </p>
 
       <h2 id="what-it-protects">What it protects against</h2>

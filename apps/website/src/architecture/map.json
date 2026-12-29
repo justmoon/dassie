@@ -444,14 +444,14 @@
       "x": 836,
       "y": 522,
       "w": 148,
-      "desc": "How Dassie ships: Nix builds static binaries for x64 and arm64 with the wallet inside, CI signs and publishes them to get.dassie.land, and systemd runs the node and updates it every day. On NixOS, a flake from the mirror runs the same binary.",
+      "desc": "How Dassie ships: vbuild CAS builds static binaries for x64 and arm64 with the wallet inside, the manual dassie-release Vorstand Deploy effect signs and publishes them to get.dassie.land, and systemd runs the node and updates it every day. On NixOS, a flake from the mirror runs the same binary.",
       "does": [
-        "Static musl binaries, deterministic bundles and the mirror tree, built by Nix",
+        "Static musl binaries, deterministic bundles and the mirror tree, built in vbuild CAS (`nix build .#release` also builds an unsigned tree locally)",
         "`SHA256SUMS`, signed with minisign; the signature names the version",
-        "A release for each version tag, checked by dassie-release before it is published",
+        "Manual releases triggered from Vorstand Code on main, checked by dassie-release before upload",
         "`install.sh`, and systemd units for the node, its sockets and the daily update",
-        "Installs, updates and uninstalls, tested on four Linux distributions",
-        "A flake for NixOS with each release: a module and the signed binary, without the updater, tested in a VM"
+        "Installs, updates and uninstalls, tested locally on four Linux distributions in containers",
+        "A flake for NixOS with each release: a module and the signed binary, without the updater"
       ]
     },
     "xrpl": {
@@ -615,7 +615,7 @@
       "x": 796,
       "y": 672,
       "w": 184,
-      "desc": "What a release is and how to trust one: versions, the mirror's layout, `SHA256SUMS` and its minisign signature. The updater and the release workflow both trust a release through it.",
+      "desc": "What a release is and how to trust one: versions, the mirror's layout, `SHA256SUMS` and its minisign signature. The updater and the `dassie-release` deploy effect both trust a release through it.",
       "does": [
         "Versions that are safe as directory names",
         "Moves on its own only to a later release",
