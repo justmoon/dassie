@@ -651,3 +651,33 @@ node /work/src/nix/deploy/build-effect.mjs \
   --out /work/out
 ''']
 outputs = ["bin/plan", "share/deploy"]
+
+[[target]]
+name = "release-effect-test"
+nxv_attr = "checks.x86_64-linux.release-effect-test"
+kind = "whole-tree-check"
+role = "gate"
+toolchain = "release"
+deps = ["e2e-binaries"]
+watch_prefixes = [
+  "nix/flake/",
+  "resources/systemd/",
+  "testdata/release/",
+]
+watch_files = [
+  "nix/deploy/release-effect.mjs",
+  "nix/deploy/release-effect_test.mjs",
+  "resources/installer/install.sh",
+  "scripts/release.ts",
+]
+argv = ["bash", "-euo", "pipefail", "-c", '''
+export HOME=/work/tmp TMPDIR=/work/tmp
+export DASSIE_RELEASE_VERIFIER=/work/src/_deps/e2e-binaries/dassie-release
+chmod +x /work/tmp/verifier 2>/dev/null || true
+cp /work/src/_deps/e2e-binaries/dassie-release /work/tmp/dassie-release
+chmod +x /work/tmp/dassie-release
+export DASSIE_RELEASE_VERIFIER=/work/tmp/dassie-release
+node --test /work/src/nix/deploy/release-effect_test.mjs
+touch /work/out/ok
+''']
+outputs = ["ok"]
