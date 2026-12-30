@@ -6,7 +6,7 @@
 
 - dassie.land is static: Vite writes its pages and assets into a directory, and nothing runs on a server. What a host must add is a few headers on every response (the CSP above all), long caching for assets whose names hold their hash, a redirect from a page's path without its trailing slash, and one from `www`.
 - The release mirror already runs on GCP in the project that holds the testnet: a global load balancer with Google-managed certificates in front of the `get.dassie.land` bucket, published to by a workflow through workload identity federation ([Release](../areas/release.md#the-mirror)). The project's other zones, `dassie.xyz` and `dassiepay.net`, are in Cloud DNS with DNSSEC.
-- The site needs the flake's Node and pnpm and a Rust toolchain for its WebAssembly. The flake builds it as a package, `website`, in the Nix sandbox, offline, on the Vorstand Nix cloud ([build-system](build-system.md)). A host that builds on its own image has to install each again, pinned by version and hash, and a test has to keep those pins equal to the flake's.
+- The site needs Node, pnpm and a Rust toolchain for its WebAssembly. `vbuild` CAS builds it offline (`website-dist` in `BUILD.toml`, [build-system](build-system.md)), and the flake provides the same `website` package locally. A host that builds on its own image has to install each again, pinned by version and hash, and a test has to keep those pins equal to the flake's.
 - CI builds the site (`website-dist` in `BUILD.toml`) on every pull request and serves it with its headers in a browser test, so a page that breaks the CSP fails there.
 
 ## Decision
