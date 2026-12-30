@@ -129,58 +129,6 @@
         <a href="/docs/node/nixos/">Dassie on NixOS</a>.
       </p>
 
-      <h2 id="dassies-cache">Dassie's cache</h2>
-      <p>
-        Older releases built on the Vorstand Nix cloud may still be fetched
-        from Dassie's cache there when Nix trusts the cache's key, while new
-        releases and the main branch are built locally from source (releases
-        are no longer pinned to the Nix cloud cache). That key signs only
-        builds the Nix cloud made for Dassie.
-      </p>
-      <p>
-        Dassie's flake names the cache. The first time you run or install
-        the app, Nix asks whether to use its settings,
-        <code>extra-substituters</code> and
-        <code>extra-trusted-public-keys</code>. Answer yes to each, and to
-        whether to remember the answer, or add
-        <code>--accept-flake-config</code> to the command.
-      </p>
-      <p>
-        Nix takes these settings from a flake only if your user is one it
-        trusts. If it warns that it ignores them, or builds the app anyway,
-        add the cache to Nix's own settings instead. On NixOS, in your
-        system's configuration:
-      </p>
-      <figure class="file">
-        <figcaption>configuration.nix</figcaption>
-        <pre><code>nix.settings = {
-  extra-substituters = [ "https://nix.vorstand.app/cache/dassie" ];
-  extra-trusted-public-keys = [
-    "nix.vorstand.app-dassie-1:oUWp1VA+DI2VlKFSUt7Iyffry2enZ06fUGWVd7qHSBM="
-  ];
-};</code></pre>
-      </figure>
-      <p>
-        On other systems, add these lines to <code>/etc/nix/nix.conf</code>
-        and restart the Nix daemon, with
-        <code>sudo systemctl restart nix-daemon</code>:
-      </p>
-      <figure class="file">
-        <figcaption>/etc/nix/nix.conf</figcaption>
-        <pre><code>extra-substituters = https://nix.vorstand.app/cache/dassie
-extra-trusted-public-keys = nix.vorstand.app-dassie-1:oUWp1VA+DI2VlKFSUt7Iyffry2enZ06fUGWVd7qHSBM=</code></pre>
-      </figure>
-      <p>
-        To see whether Nix fetches a release's app or builds it, ask it
-        without doing either. It lists what it would fetch and what it would
-        build:
-      </p>
-      <pre><code><span class="prompt">$</span>nix build github:justmoon/dassie/&lt;tag&gt;#desktop --dry-run</code></pre>
-      <p>
-        Without the cache, Nix builds the app, as it builds the main branch.
-        Nothing else changes.
-      </p>
-
       <h2 id="first-start">First start</h2>
       <p>
         Start Dassie from your applications, or run
